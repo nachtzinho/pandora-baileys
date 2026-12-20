@@ -56,6 +56,45 @@ import { USyncQuery, USyncUser } from './usync.js'
 import { ensureAckBook, waitForMessageAck } from '../utils/status.js'
 import { makeNewsletterSocket } from './groups-newsletter.js'
 
+// Diagnostico seguro da stanza de status (ack 400): so contagens,
+// dominios, chaves de attrs e presenca de nos. Nunca JID/numero/chave.
+export const diagnosticoStanzaStatus = (stanza, { meLid, statusJidList } = {}) => {
+    const content = Array.isArray(stanza?.content) ? stanza.content : [];
+    const tags = content.map(n => n?.tag).filter(Boolean);
+    const participantsNode = content.find(n => n?.tag === 'participants');
+    const participantNodes = Array.isArray(participantsNode?.content) ? participantsNode.content : [];
+    let partPn = 0, partLid = 0, partOutro = 0, device0 = 0, companion = 0;
+    for (const node of participantNodes) {
+        const dec = jidDecode(node?.attrs?.jid || node?.attrs?.to || '');
+        if (!dec) { partOutro++; continue; }
+        if (dec.server === 'lid' || dec.server === 'hosted.lid') partLid++;
+        else if (dec.server === 's.whatsapp.net' || dec.server === 'hosted') partPn++;
+        else partOutro++;
+        if ((dec.device ?? 0) === 0) device0++; else companion++;
+    }
+    const encs = content.filter(n => n?.tag === 'enc')
+        .map(n => `${n.attrs?.type || '-'}${n.attrs?.mediatype ? '/' + n.attrs.mediatype : ''}`);
+    const audiencia = Array.isArray(statusJidList) ? statusJidList : [];
+    const audPn = audiencia.filter(j => /@(s\.whatsapp\.net|hosted)$/.test(j)).length;
+    const audLid = audiencia.filter(j => /@(lid|hosted\.lid)$/.test(j)).length;
+    const attrs = stanza?.attrs || {};
+    return [
+        `attrs=[${Object.keys(attrs).sort().join(',')}]`,
+        `type=${attrs.type || '-'}`,
+        `mediatype=${attrs.mediatype || content.find(n => n?.tag === 'enc')?.attrs?.mediatype || '-'}`,
+        `addressing=${attrs.addressing_mode || '-'}`,
+        `tags=[${tags.join(',')}]`,
+        `audiencia=${audiencia.length}(${audPn}PN/${audLid}LID)`,
+        `participants=${participantNodes.length}(${partPn}PN/${partLid}LID/${partOutro}outro,device0=${device0},companion=${companion})`,
+        `enc=[${encs.join(',')}]`,
+        `device-identity=${tags.includes('device-identity') ? 'sim' : 'nao'}`,
+        `reporting=${tags.includes('reporting') ? 'sim' : 'nao'}`,
+        `biz=${tags.includes('biz') ? 'sim' : 'nao'}`,
+        `meLid=${meLid ? 'presente' : 'ausente'}`,
+        `senderIdentity=${meLid ? 'lid' : 'pn'}`
+    ].join(' ');
+};
+
 export const makeMessagesSocket = (config) => {
     const { logger, linkPreviewImageThumbnailWidth, generateHighQualityLinkPreview, options: httpRequestOptions, cachedGroupMetadata, enableRecentMessageCache, maxMsgRetryCount } = config;
     let currentPatchMessageBeforeSending = config.patchMessageBeforeSending;
@@ -979,6 +1018,9 @@ export const makeMessagesSocket = (config) => {
                 stanza.content.push(bizNode);
             }
             logger.debug({ msgId }, `sending message to ${participants.length} devices`);
+            if (isStatus && !isRetryResend) {
+                console.log(`[pandora-baileys] status stanza ${diagnosticoStanzaStatus(stanza, { meLid, statusJidList })}`);
+            }
             await sendNode(stanza);
             if (isStatus && !isRetryResend) {
                 const ack = await waitForMessageAck(sock, msgId, { timeoutMs: ackTimeoutMs ?? 20000 });

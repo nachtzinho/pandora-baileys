@@ -128,7 +128,8 @@ export const makeMessageBuilderSocket = (config) => {
     result.sendStatus = async (content, options = {}) => {
         const provided = [...new Set((options.statusJidList || content?.statusJidList || sock.statusJidList || []).filter(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)))]
         if (!provided.length) throw new Error('sendStatus requires statusJidList (audiencia PN/LID valida)')
-        return result.sendMessage('status@broadcast', { ...content, status: true }, { ...options, broadcast: true, statusJidList: provided })
+        const { status: _statusIgnorado, statusJidList: _listaIgnorada, ...conteudo } = content || {}
+        return result.sendMessage('status@broadcast', conteudo, { ...options, broadcast: true, statusJidList: provided })
     }
 
     // Lazy O(1) Command Engine integration (zero memory overhead when unused)
