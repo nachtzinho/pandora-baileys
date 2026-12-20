@@ -1,5 +1,5 @@
 // Parte 1/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart1(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart1(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.ADVDeviceIdentity = (function() {
 
         function ADVDeviceIdentity(p) {
