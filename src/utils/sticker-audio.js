@@ -348,10 +348,27 @@ function guessAudioExt(mime = '', isVideo = false) {
  * Convert an audio or video Buffer to mono 48kHz Opus OGG and upload it as an audioMessage
  * ready to be embedded inside a sticker.
  */
+export function detectDirectAudio(buffer, options = {}) {
+	if (!Buffer.isBuffer(buffer) || buffer.length < 200 || options.isVideo) return null
+	if (buffer.toString('ascii', 0, 4) === 'OggS' && buffer.includes(Buffer.from('OpusHead'))) {
+		return { buffer, mimetype: 'audio/ogg; codecs=opus', ptt: true }
+	}
+	if (buffer.toString('ascii', 4, 8) === 'ftyp') return { buffer, mimetype: 'audio/mp4', ptt: false }
+	if (buffer.toString('ascii', 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
+		return { buffer, mimetype: 'audio/mpeg', ptt: false }
+	}
+	return null
+}
+
 export async function prepareStickerAudio(sock, buffer, options = {}) {
 	const maxSec = options.maxAudioSec ?? DEFAULT_MAX_AUDIO_SEC
 	const ext = options.inputExt || guessAudioExt(options.mimetype, options.isVideo)
-	const { ogg, secs } = await withTempFiles(
+	let ogg
+	let secs
+	let mimetypeSaida = 'audio/ogg; codecs=opus'
+	let pttSaida = true
+	try {
+	;({ ogg, secs } = await withTempFiles(
 		ext,
 		'ogg',
 		buffer,
@@ -397,17 +414,25 @@ export async function prepareStickerAudio(sock, buffer, options = {}) {
 			}
 		},
 		options.tmpDir
-	)
+	))
+	} catch (e) {
+		const direto = detectDirectAudio(buffer, options)
+		if (!direto) throw e
+		ogg = direto.buffer
+		secs = options.seconds || 0
+		mimetypeSaida = direto.mimetype
+		pttSaida = direto.ptt
+	}
 
 	if (!ogg || ogg.length < 200) throw new Error('The audio track is empty or too short.')
 
 	const { audioMessage } = await prepareWAMessageMedia(
-		{ audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true },
+		{ audio: ogg, mimetype: mimetypeSaida, ptt: pttSaida },
 		{ upload: sock.waUploadToServer }
 	)
 	audioMessage.seconds = Math.max(1, Math.min(maxSec, Math.round(secs || options.seconds || 5)))
-	audioMessage.ptt = true
-	audioMessage.mimetype = 'audio/ogg; codecs=opus'
+	audioMessage.ptt = pttSaida
+	audioMessage.mimetype = mimetypeSaida
 	if (!audioMessage.waveform?.length) {
 		const wf = Buffer.alloc(64)
 		for (let i = 0; i < 64; i++) wf[i] = 18 + ((ogg[(i * 19 + 7) % ogg.length] || i * 11) % 76)
