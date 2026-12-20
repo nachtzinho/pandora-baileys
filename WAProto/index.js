@@ -56,13 +56,13 @@ export const proto = $root.proto = (() => {
 
     const proto = {};
 
-    registerPart1(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart2(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart3(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart4(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart5(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart6(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
-    registerPart7(proto, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart1(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart2(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart3(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart4(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart5(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart6(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
+    registerPart7(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber);
 
     return proto;
 })();
