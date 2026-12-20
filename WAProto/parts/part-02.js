@@ -1,5 +1,5 @@
 // Parte 2/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart2(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart2(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.ChatRowOpaqueData = (function() {
 
         function ChatRowOpaqueData(p) {
