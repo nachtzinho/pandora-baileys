@@ -1,5 +1,5 @@
 // Parte 3/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart3(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart3(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.HistorySync = (function() {
 
         function HistorySync(p) {
