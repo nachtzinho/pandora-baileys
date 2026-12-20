@@ -610,7 +610,8 @@ export const makeMessagesSocket = (config) => {
                     };
                 }
                 if (isStatus && statusJidList) {
-                    participantsList.push(...statusJidList);
+                    const meUsers = new Set([jidDecode(meId)?.user, meLid ? jidDecode(meLid)?.user : null].filter(Boolean));
+                    participantsList.push(...statusJidList.filter(j => !meUsers.has(jidDecode(j)?.user)));
                 }
                 const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false);
                 devices.push(...additionalDevices);
@@ -639,7 +640,7 @@ export const makeMessagesSocket = (config) => {
                     if (!userMsgMap.size) fallbackPatchedMsg = patched.find(p => p.message)?.message || message;
 
                     const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid';
-                    const groupSenderIdentity = isStatus ? meId : (groupAddressingMode === 'lid' && meLid ? meLid : meId); // status@broadcast: identidade PN (audiencia PN), nao LID
+                    const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId;
                     const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
                         group: destinationJid,
                         data: encodeWAMessage(fallbackPatchedMsg),
@@ -680,7 +681,7 @@ export const makeMessagesSocket = (config) => {
                     const bytes = encodeWAMessage(patched);
                     reportingMessage = patched;
                     const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid';
-                    const groupSenderIdentity = isStatus ? meId : (groupAddressingMode === 'lid' && meLid ? meLid : meId); // status@broadcast: identidade PN (audiencia PN), nao LID
+                    const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId;
                     const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
                         group: destinationJid,
                         data: bytes,
