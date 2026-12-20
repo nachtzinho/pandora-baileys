@@ -1,5 +1,5 @@
 // Parte 5/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart5(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart5(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.MessageAddOn = (function() {
 
         function MessageAddOn(p) {
