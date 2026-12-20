@@ -1,5 +1,5 @@
 // Parte 6/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart6(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart6(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.SyncActionValue = (function() {
 
         function SyncActionValue(p) {
