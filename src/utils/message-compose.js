@@ -1462,8 +1462,10 @@ export const generateWAMessageContent = async (message, options) => {
 	}
 	if (hasOptionalProperty(message, 'groupStatus') && !!message.groupStatus) {
 		const key = getContextInfoHolder(m)
-		if (key && 'contextInfo' in key && !!key.contextInfo) key.contextInfo.isGroupStatus = message.groupStatus
-		else if (key) key.contextInfo = { isGroupStatus: message.groupStatus }
+		// isGroupStatus e bool no proto: sempre true, nunca o objeto
+		// legado { groupStatus: { text } } vazando p/ o contextInfo.
+		if (key && 'contextInfo' in key && !!key.contextInfo) key.contextInfo.isGroupStatus = true
+		else if (key) key.contextInfo = { isGroupStatus: true }
 		m = { groupStatusMessageV2: { message: m } }
 		delete message.groupStatus
 	}

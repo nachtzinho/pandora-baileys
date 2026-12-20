@@ -95,6 +95,51 @@ export const diagnosticoStanzaStatus = (stanza, { meLid, statusJidList } = {}) =
     ].join(' ');
 };
 
+// Status de grupo = conteudo embrulhado em groupStatusMessage(V2)
+// (aceita um nivel ephemeral/viewOnce por fora). Sem wrap nao e status
+// de grupo, mesmo com meta is_group_status na stanza.
+export const ehMensagemStatusGrupo = (message) => {
+    if (!message || typeof message !== 'object') return false
+    if (message.groupStatusMessage || message.groupStatusMessageV2) return true
+    const externo = message.ephemeralMessage?.message || message.viewOnceMessage?.message
+        || message.viewOnceMessageV2?.message || message.viewOnceMessageV2Extension?.message
+    return !!(externo && (externo.groupStatusMessage || externo.groupStatusMessageV2))
+};
+
+// Diagnostico seguro da stanza de status de grupo: so contagens,
+// dominios, tags e attrs do meta. Nunca JID/numero/id/chave.
+export const diagnosticoStanzaStatusGrupo = (stanza) => {
+    const content = Array.isArray(stanza?.content) ? stanza.content : [];
+    const tags = content.map(n => n?.tag).filter(Boolean);
+    const participantsNode = content.find(n => n?.tag === 'participants');
+    const participantNodes = Array.isArray(participantsNode?.content) ? participantsNode.content : [];
+    let partPn = 0, partLid = 0, partOutro = 0, device0 = 0, companion = 0;
+    for (const node of participantNodes) {
+        const dec = jidDecode(node?.attrs?.jid || node?.attrs?.to || '');
+        if (!dec) { partOutro++; continue; }
+        if (dec.server === 'lid' || dec.server === 'hosted.lid') partLid++;
+        else if (dec.server === 's.whatsapp.net' || dec.server === 'hosted') partPn++;
+        else partOutro++;
+        if ((dec.device ?? 0) === 0) device0++; else companion++;
+    }
+    const metas = content.filter(n => n?.tag === 'meta')
+        .map(n => Object.entries(n.attrs || {}).map(([k, v]) => `${k}=${v}`).join(','));
+    const encs = content.filter(n => n?.tag === 'enc')
+        .map(n => `${n.attrs?.type || '-'}${n.attrs?.mediatype ? '/' + n.attrs.mediatype : ''}`);
+    const attrs = stanza?.attrs || {};
+    return [
+        `attrs=[${Object.keys(attrs).sort().join(',')}]`,
+        `type=${attrs.type || '-'}`,
+        `addressing=${attrs.addressing_mode || '-'}`,
+        `tags=[${tags.join(',')}]`,
+        `meta=[${metas.join(' | ')}]`,
+        `participants=${participantNodes.length}(${partPn}PN/${partLid}LID/${partOutro}outro,device0=${device0},companion=${companion})`,
+        `enc=[${encs.join(',')}]`,
+        `device-identity=${tags.includes('device-identity') ? 'sim' : 'nao'}`,
+        `reporting=${tags.includes('reporting') ? 'sim' : 'nao'}`
+    ].join(' ');
+};
+
 export const makeMessagesSocket = (config) => {
     const { logger, linkPreviewImageThumbnailWidth, generateHighQualityLinkPreview, options: httpRequestOptions, cachedGroupMetadata, enableRecentMessageCache, maxMsgRetryCount } = config;
     let currentPatchMessageBeforeSending = config.patchMessageBeforeSending;
@@ -531,6 +576,15 @@ export const makeMessagesSocket = (config) => {
             }
             ensureAckBook(sock);
         }
+        const isGroupStatusMsg = ehMensagemStatusGrupo(message);
+        if (isGroupStatusMsg && !isGroup && !isRetryResend) {
+            throw new Boom('status de grupo so p/ grupo (@g.us): destino nao e grupo', { statusCode: 400 });
+        }
+        if (isGroupStatusMsg && isGroup && !isRetryResend) {
+            // Mesmo criterio do status broadcast: id local nao prova
+            // postagem; ouvinte de ack instalado ANTES de enviar.
+            ensureAckBook(sock);
+        }
         useUserDevicesCache = useUserDevicesCache !== false;
         useCachedGroupMetadata = useCachedGroupMetadata !== false && !isStatus;
         const participants = [];
@@ -595,7 +649,7 @@ export const makeMessagesSocket = (config) => {
                 return;
             }
             const isNeedMetaAttrs = innerMessage?.pinInChatMessage || innerMessage?.keepInChatMessage || innerMessage?.reactionMessage;
-            const isGroupStatus = message?.groupStatusMessage || message?.groupStatusMessageV2;
+            const isGroupStatus = isGroupStatusMsg;
             const isPollUpdate = innerMessage?.pollUpdateMessage;
             if (isNeedMetaAttrs || isGroupStatus || isPollUpdate) {
                 const metaAttrs = {};
@@ -607,12 +661,28 @@ export const makeMessagesSocket = (config) => {
                 }
                 if (isGroupStatus) {
                     metaAttrs.is_group_status = 'true';
+                    metaAttrs.origin = 'group_status';
                 }
-                binaryNodeContent.push({
-                    tag: 'meta',
-                    attrs: metaAttrs,
-                    content: undefined
-                });
+                // Um meta so: se o chamador ja mandou <meta> em
+                // additionalNodes, funde os attrs nele em vez de
+                // duplicar o no na stanza.
+                const idxMetaExistente = Array.isArray(additionalNodes)
+                    ? additionalNodes.findIndex(n => n?.tag === 'meta' && !Array.isArray(n.content))
+                    : -1;
+                if (idxMetaExistente >= 0) {
+                    const existente = additionalNodes[idxMetaExistente];
+                    additionalNodes = additionalNodes.slice();
+                    additionalNodes[idxMetaExistente] = {
+                        ...existente,
+                        attrs: { ...(existente.attrs || {}), ...metaAttrs }
+                    };
+                } else {
+                    binaryNodeContent.push({
+                        tag: 'meta',
+                        attrs: metaAttrs,
+                        content: undefined
+                    });
+                }
             }
             if (isNeedMetaAttrs || innerMessage?.protocolMessage?.memberLabel || innerMessage?.protocolMessage?.editedMessage || innerMessage?.protocolMessage?.mediaNotifyMessage) {
                 extraAttrs['decrypt-fail'] = 'hide';
@@ -656,6 +726,9 @@ export const makeMessagesSocket = (config) => {
                 devices.push(...additionalDevices);
                 if (isStatus && !devices.length) {
                     throw new Boom('status sem devices: nenhum aparelho encontrado p/ a audiencia (statusJidList sem devices validos)', { statusCode: 500 });
+                }
+                if (isGroup && isGroupStatusMsg && !devices.length) {
+                    throw new Boom('status de grupo sem devices: nenhum aparelho encontrado p/ os participantes do grupo', { statusCode: 500 });
                 }
                 if (isGroup) {
                     additionalAttributes = {
@@ -1021,7 +1094,20 @@ export const makeMessagesSocket = (config) => {
             if (isStatus && !isRetryResend) {
                 console.log(`[pandora-baileys] status stanza ${diagnosticoStanzaStatus(stanza, { meLid, statusJidList })}`);
             }
+            if (isGroup && isGroupStatusMsg && !isRetryResend) {
+                console.log(`[pandora-baileys] group-status stanza ${diagnosticoStanzaStatusGrupo(stanza)}`);
+            }
             await sendNode(stanza);
+            if (isGroup && isGroupStatusMsg && !isRetryResend) {
+                const ack = await waitForMessageAck(sock, msgId, { timeoutMs: ackTimeoutMs ?? 20000 });
+                if (!ack.ok && ack.timeout) {
+                    throw new Boom(`status de grupo sem ack do servidor em ${Math.round((ackTimeoutMs ?? 20000) / 1000)}s (id ${msgId}): nao confirmado, nao postado`, { statusCode: 408 });
+                }
+                if (!ack.ok) {
+                    throw new Boom(`status de grupo rejeitado pelo servidor (ack erro ${ack.error}, id ${msgId}): nao postado`, { statusCode: Number(ack.error) || 500 });
+                }
+                logger.debug({ msgId }, 'group status ack confirmado pelo servidor');
+            }
             if (isStatus && !isRetryResend) {
                 const ack = await waitForMessageAck(sock, msgId, { timeoutMs: ackTimeoutMs ?? 20000 });
                 if (!ack.ok && ack.timeout) {
@@ -1455,7 +1541,10 @@ export const makeMessagesSocket = (config) => {
                     });
                     delete content.ai;
                 }
-                if (jid === 'status@broadcast' && (content.image || content.video || content.audio)) {
+                if (content.groupStatus === true && !isJidGroup(jid)) {
+                    throw new Boom('status de grupo so p/ grupo (@g.us): destino nao e grupo', { statusCode: 400 });
+                }
+                if ((jid === 'status@broadcast' || content.groupStatus === true) && (content.image || content.video || content.audio)) {
                     const inner = normalizeMessageContent(fullMsg.message) || {};
                     const media = inner.imageMessage || inner.videoMessage || inner.audioMessage;
                     if (!media || !(media.url || media.directPath)) {

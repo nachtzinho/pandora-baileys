@@ -124,21 +124,42 @@ export const buildPlugins = (builders, extra = {}) => {
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
-export async function handleGroupStatus(sock, jid, content, config) {
-    const needsBackground = !content.image && !content.video
-    const msg = await generateWAMessage(jid, content, {
+// Status de grupo (auditoria estatica chaeulso/hanzofc + Baileys wiki
+// group statuses): mensagem de grupo comum (sender-key p/ os
+// participantes, addressing do grupo) com o conteudo EMBRULHADO em
+// groupStatusMessageV2 e contextInfo.isGroupStatus=true dentro; a
+// stanza leva <meta is_group_status="true" origin="group_status"/>
+// (o relay adiciona, sem duplicar). Conteudo puro + meta solto NAO e
+// status: vira mensagem normal ou ack 400. Sucesso so com ack do
+// servidor (relay espera CB:ack; erro/timeout lanca).
+export async function handleGroupStatus(sock, jid, content, opts = {}) {
+    if (!String(jid || '').endsWith('@g.us')) {
+        throw new Error('status de grupo so p/ grupo (@g.us)')
+    }
+    const { groupStatus: _ignorado, ...conteudo } = content || {}
+    if (!conteudo.text && !conteudo.image && !conteudo.video && !conteudo.audio) {
+        throw new Error('status de grupo sem conteudo: informe text, image, video ou audio')
+    }
+    const needsBackground = !conteudo.image && !conteudo.video
+    const msg = await generateWAMessage(jid, { ...conteudo, groupStatus: true }, {
         logger: sock.logger, userJid: sock.user?.id, upload: sock.waUploadToServer,
         getUrlInfo: text => Promise.resolve(null),
         ...(needsBackground && {
-            font: content.font ?? Math.floor(Math.random() * 9),
-            textColor: content.textColor || getRandomHex(),
-            backgroundColor: content.backgroundColor || getRandomHex()
+            font: conteudo.font ?? opts.font ?? Math.floor(Math.random() * 9),
+            backgroundColor: conteudo.backgroundColor || opts.backgroundColor || getRandomHex()
         })
     })
-    return sock.relayMessage(jid, msg.message, {
+    if (!msg.message?.groupStatusMessageV2?.message) {
+        throw new Error('status de grupo nao embrulhado em groupStatusMessageV2: nao enviado')
+    }
+    await sock.relayMessage(jid, msg.message, {
         messageId: msg.key.id,
-        additionalNodes: [{ tag: 'meta', attrs: { is_group_status: 'true' }, content: undefined }]
+        ackTimeoutMs: opts.ackTimeoutMs,
+        useCachedGroupMetadata: opts.useCachedGroupMetadata,
+        ...(opts.additionalAttributes ? { additionalAttributes: opts.additionalAttributes } : {}),
+        ...(opts.additionalNodes ? { additionalNodes: opts.additionalNodes } : {})
     })
+    return msg
 }
 
 export async function handleStatusMention(sock, jid, d, config) {
@@ -219,7 +240,8 @@ export const HANDLER_SHORTCUTS = {
     sendStatusMentionMessage: (sock, config) => (jid, data) => handleStatusMention(sock, jid, norm(data), config),
     sendStatusMentions: (sock, config) => (jid, data) => handleStatusMention(sock, jid, norm(data), config),
     sendPollResultMessage: sock => (jid, data) => handlePollResult(sock, jid, norm(data)),
-    sendGroupStatusMessage: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), config),
+    sendGroupStatusMessage: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), opts),
+    sendGroupStatus: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), opts),
     sendNativeFlow: sock => (jid, content, opts = {}) => handleNativeFlow(sock, jid, norm(content), opts)
 }
 

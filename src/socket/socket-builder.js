@@ -33,7 +33,11 @@ export const makeMessageBuilderSocket = (config) => {
     const ALL_BUILDERS_FINAL = [...ALL_BUILDERS, ...getAutoBuilders(ALL_BUILDERS)]
 
     const DISPATCH = buildDispatch(ALL_BUILDERS_FINAL, {
-        groupStatus: (sock, jid, content, opts, cfg) => handleGroupStatus(sock, jid, norm(content.groupStatus), cfg),
+        // Legado { groupStatus: { text/image/... } }: conteudo dentro da
+        // chave. O canonico { text/image, groupStatus: true } NAO cai
+        // aqui (ver loop abaixo): vai p/ _send, que embrulha via
+        // generateWAMessageContent (groupStatusMessageV2 + isGroupStatus).
+        groupStatus: (sock, jid, content, opts, cfg) => handleGroupStatus(sock, jid, norm(content.groupStatus), opts),
         statusMentionMessage: (sock, jid, content, opts, cfg) => handleStatusMention(sock, jid, norm(content.statusMentionMessage), cfg),
         pollResultMessage: (sock, jid, content) => handlePollResult(sock, jid, norm(content.pollResultMessage))
     })
@@ -83,6 +87,9 @@ export const makeMessageBuilderSocket = (config) => {
         // Dispatch known builder keys (let raw proto interactiveMessage/carouselMessage pass cleanly if already formatted)
         for (const [key, handler] of Object.entries(DISPATCH)) {
             if (key in content) {
+                // groupStatus:true e flag do conteudo (texto/foto ao lado),
+                // nao builder: deixa o _send embrulhar em groupStatusMessageV2.
+                if (key === 'groupStatus' && content.groupStatus === true) continue
                 if (key === 'interactiveMessage' && !content.interactiveMessage?.buttons && !content.interactiveMessage?.image && !content.interactiveMessage?.video && !content.interactiveMessage?.document && !content.interactiveMessage?.thumbnail) {
                     return _send(jid, { raw: true, interactiveMessage: content.interactiveMessage }, options)
                 }
