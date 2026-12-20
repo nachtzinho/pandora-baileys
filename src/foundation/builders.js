@@ -242,6 +242,23 @@ export const HANDLER_SHORTCUTS = {
     sendPollResultMessage: sock => (jid, data) => handlePollResult(sock, jid, norm(data)),
     sendGroupStatusMessage: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), opts),
     sendGroupStatus: (sock, config) => (jid, content, opts = {}) => handleGroupStatus(sock, jid, norm(content), opts),
+    // Apagar status de grupo: revoke puro (sem wrap) + meta
+    // is_group_status/origin=group_status e edit 7 (proprio) / 8
+    // (admin apagando de outro) — sem o meta o servidor aceita e
+    // nada some no aparelho. Sucesso so com ack (relay espera).
+    deleteGroupStatus: sock => (jid, key, opts = {}) => {
+        if (!String(jid || '').endsWith('@g.us')) throw new Error('status de grupo so p/ grupo (@g.us)')
+        if (!key?.id) throw new Error('deleteGroupStatus requer key.id do status de grupo')
+        return sock.sendMessage(jid, {
+            delete: {
+                remoteJid: jid,
+                fromMe: !!key.fromMe,
+                id: key.id,
+                ...(key.participant ? { participant: key.participant } : {})
+            },
+            groupStatus: true
+        }, opts)
+    },
     sendNativeFlow: sock => (jid, content, opts = {}) => handleNativeFlow(sock, jid, norm(content), opts)
 }
 

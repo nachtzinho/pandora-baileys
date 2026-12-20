@@ -89,7 +89,9 @@ export const makeMessageBuilderSocket = (config) => {
             if (key in content) {
                 // groupStatus:true e flag do conteudo (texto/foto ao lado),
                 // nao builder: deixa o _send embrulhar em groupStatusMessageV2.
-                if (key === 'groupStatus' && content.groupStatus === true) continue
+                // Delete/react com groupStatus tambem e flag (revoke puro
+                // + meta), nunca builder.
+                if (key === 'groupStatus' && (content.groupStatus === true || content.delete || content.react)) continue
                 if (key === 'interactiveMessage' && !content.interactiveMessage?.buttons && !content.interactiveMessage?.image && !content.interactiveMessage?.video && !content.interactiveMessage?.document && !content.interactiveMessage?.thumbnail) {
                     return _send(jid, { raw: true, interactiveMessage: content.interactiveMessage }, options)
                 }

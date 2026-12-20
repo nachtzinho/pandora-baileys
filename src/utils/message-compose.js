@@ -1461,12 +1461,20 @@ export const generateWAMessageContent = async (message, options) => {
 		else if (key) key.contextInfo = message.contextInfo
 	}
 	if (hasOptionalProperty(message, 'groupStatus') && !!message.groupStatus) {
-		const key = getContextInfoHolder(m)
-		// isGroupStatus e bool no proto: sempre true, nunca o objeto
-		// legado { groupStatus: { text } } vazando p/ o contextInfo.
-		if (key && 'contextInfo' in key && !!key.contextInfo) key.contextInfo.isGroupStatus = true
-		else if (key) key.contextInfo = { isGroupStatus: true }
-		m = { groupStatusMessageV2: { message: m } }
+		// Revoke/reacao de status de grupo NAO embrulha: protocolMessage
+		// REVOKE (ou reactionMessage) puro + meta is_group_status na
+		// stanza (relay/sendMessage). Embrulhar o revoke em
+		// groupStatusMessageV2 nao apaga nada no aparelho.
+		const semWrap = !!m.reactionMessage
+			|| m.protocolMessage?.type === WAProto.Message.ProtocolMessage.Type.REVOKE
+		if (!semWrap) {
+			const key = getContextInfoHolder(m)
+			// isGroupStatus e bool no proto: sempre true, nunca o objeto
+			// legado { groupStatus: { text } } vazando p/ o contextInfo.
+			if (key && 'contextInfo' in key && !!key.contextInfo) key.contextInfo.isGroupStatus = true
+			else if (key) key.contextInfo = { isGroupStatus: true }
+			m = { groupStatusMessageV2: { message: m } }
+		}
 		delete message.groupStatus
 	}
 	if (hasOptionalProperty(message, 'spoiler') && !!message.spoiler) {

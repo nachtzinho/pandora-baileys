@@ -106,6 +106,18 @@ export const ehMensagemStatusGrupo = (message) => {
     return !!(externo && (externo.groupStatusMessage || externo.groupStatusMessageV2))
 };
 
+// Apagar status de grupo = protocolMessage REVOKE puro (sem wrap)
+// com <meta is_group_status="true" origin="group_status"/> na stanza
+// e edit=7 (proprio) / 8 (admin). Sem o meta o servidor aceita o
+// revoke e nada some no aparelho; embrulhado tambem nao apaga.
+export const ehRevokeStatusGrupo = (message, additionalNodes) => {
+    if (!message || typeof message !== 'object') return false
+    const revoke = message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.REVOKE
+    if (!revoke) return false
+    return Array.isArray(additionalNodes)
+        && additionalNodes.some(n => n?.tag === 'meta' && String(n.attrs?.is_group_status) === 'true')
+};
+
 // Diagnostico seguro da stanza de status de grupo: so contagens,
 // dominios, tags e attrs do meta. Nunca JID/numero/id/chave.
 export const diagnosticoStanzaStatusGrupo = (stanza) => {
@@ -577,12 +589,13 @@ export const makeMessagesSocket = (config) => {
             ensureAckBook(sock);
         }
         const isGroupStatusMsg = ehMensagemStatusGrupo(message);
-        if (isGroupStatusMsg && !isGroup && !isRetryResend) {
+        const isGroupStatusRevoke = ehRevokeStatusGrupo(message, additionalNodes);
+        if ((isGroupStatusMsg || isGroupStatusRevoke) && !isGroup && !isRetryResend) {
             throw new Boom('status de grupo so p/ grupo (@g.us): destino nao e grupo', { statusCode: 400 });
         }
-        if (isGroupStatusMsg && isGroup && !isRetryResend) {
+        if ((isGroupStatusMsg || isGroupStatusRevoke) && isGroup && !isRetryResend) {
             // Mesmo criterio do status broadcast: id local nao prova
-            // postagem; ouvinte de ack instalado ANTES de enviar.
+            // postagem/apagamento; ouvinte de ack ANTES de enviar.
             ensureAckBook(sock);
         }
         useUserDevicesCache = useUserDevicesCache !== false;
@@ -1094,17 +1107,18 @@ export const makeMessagesSocket = (config) => {
             if (isStatus && !isRetryResend) {
                 console.log(`[pandora-baileys] status stanza ${diagnosticoStanzaStatus(stanza, { meLid, statusJidList })}`);
             }
-            if (isGroup && isGroupStatusMsg && !isRetryResend) {
-                console.log(`[pandora-baileys] group-status stanza ${diagnosticoStanzaStatusGrupo(stanza)}`);
+            if (isGroup && (isGroupStatusMsg || isGroupStatusRevoke) && !isRetryResend) {
+                console.log(`[pandora-baileys] group-status${isGroupStatusRevoke ? '-revoke' : ''} stanza ${diagnosticoStanzaStatusGrupo(stanza)}`);
             }
             await sendNode(stanza);
-            if (isGroup && isGroupStatusMsg && !isRetryResend) {
+            if (isGroup && (isGroupStatusMsg || isGroupStatusRevoke) && !isRetryResend) {
+                const acao = isGroupStatusRevoke ? 'apagar status de grupo' : 'status de grupo';
                 const ack = await waitForMessageAck(sock, msgId, { timeoutMs: ackTimeoutMs ?? 20000 });
                 if (!ack.ok && ack.timeout) {
-                    throw new Boom(`status de grupo sem ack do servidor em ${Math.round((ackTimeoutMs ?? 20000) / 1000)}s (id ${msgId}): nao confirmado, nao postado`, { statusCode: 408 });
+                    throw new Boom(`${acao} sem ack do servidor em ${Math.round((ackTimeoutMs ?? 20000) / 1000)}s (id ${msgId}): nao confirmado`, { statusCode: 408 });
                 }
                 if (!ack.ok) {
-                    throw new Boom(`status de grupo rejeitado pelo servidor (ack erro ${ack.error}, id ${msgId}): nao postado`, { statusCode: Number(ack.error) || 500 });
+                    throw new Boom(`${acao} rejeitado pelo servidor (ack erro ${ack.error}, id ${msgId})`, { statusCode: Number(ack.error) || 500 });
                 }
                 logger.debug({ msgId }, 'group status ack confirmado pelo servidor');
             }
@@ -1494,6 +1508,17 @@ export const makeMessagesSocket = (config) => {
                     }
                     else {
                         additionalAttributes.edit = '7';
+                    }
+                    // Apagar status de grupo: revoke puro + meta
+                    // is_group_status/origin=group_status (sem o meta
+                    // o servidor aceita e nada some no aparelho).
+                    if (isDeleteMsg && content.groupStatus === true
+                        && !additionalNodes.some(n => n?.tag === 'meta' && String(n.attrs?.is_group_status) === 'true')) {
+                        additionalNodes.push({
+                            tag: 'meta',
+                            attrs: { is_group_status: 'true', origin: 'group_status' },
+                            content: undefined
+                        });
                     }
                 }
                 else if (isEditMsg) {
