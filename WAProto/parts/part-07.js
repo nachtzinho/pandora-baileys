@@ -1,5 +1,5 @@
 // Parte 7/7 do WAProto (dividido p/ limite de upload; mesmo código gerado).
-export default function registerPart7(proto, $root, $Reader, $Writer, $util, longToString, longToNumber) {
+export default function registerPart7(proto, $protobuf, $root, $Reader, $Writer, $util, longToString, longToNumber) {
     proto.WebFeatures = (function() {
 
         function WebFeatures(p) {
