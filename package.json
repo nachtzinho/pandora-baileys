@@ -1,0 +1,34 @@
+{
+  "name": "@pandora/baileys",
+  "version": "1.0.0",
+  "description": "Pandora Baileys — biblioteca WhatsApp Web zero-dependências, junção limpa de @dnuzi/baileys e @zervonexx/baileys sem auto-follow/banner.",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./voip": "./src/voip/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/**/*",
+    "WAProto/**/*",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nachtzinho/pandora-baileys.git"
+  },
+  "keywords": [
+    "whatsapp",
+    "baileys",
+    "pandora",
+    "whatsapp-web",
+    "bot"
+  ]
+}
