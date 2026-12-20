@@ -53,6 +53,7 @@ import {
 	S_WHATSAPP_NET
 } from '../binary/wa-binary.js'
 import { USyncQuery, USyncUser } from './usync.js'
+import { ensureAckBook, waitForMessageAck } from '../utils/status.js'
 import { makeNewsletterSocket } from './groups-newsletter.js'
 
 export const makeMessagesSocket = (config) => {
@@ -466,7 +467,7 @@ export const makeMessagesSocket = (config) => {
         }
         return { nodes, shouldIncludeDeviceIdentity };
     };
-    const relayMessage = async (jid, message, { messageId: msgId, participant, participants: retryParticipants, isSecret, protected: protectedSend, me: meOnly, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, addBizAttributes, statusJidList }) => {
+    const relayMessage = async (jid, message, { messageId: msgId, participant, participants: retryParticipants, isSecret, protected: protectedSend, me: meOnly, additionalAttributes, additionalNodes, useUserDevicesCache, useCachedGroupMetadata, addBizAttributes, statusJidList, ackTimeoutMs }) => {
         const meId = assertMeId(authState.creds);
         const meLid = authState.creds.me?.lid;
         const isRetryResend = Boolean((retryParticipants?.jid && retryParticipants?.count != null) || (participant?.jid && participant?.count != null));
@@ -482,6 +483,15 @@ export const makeMessagesSocket = (config) => {
         const isGroupOrStatus = isGroup || isStatus;
         const finalJid = jid;
         msgId = msgId || generateMessageIDV2(meId);
+        if (isStatus && !isRetryResend) {
+            // Status sem audiencia nao chega a ninguem e o id local nao
+            // prova nada: exige lista e instala o ouvinte de ack ANTES
+            // de enviar, p/ confirmar a aceitacao do servidor depois.
+            if (!Array.isArray(statusJidList) || !statusJidList.length) {
+                throw new Boom('status sem audiencia: statusJidList vazio (nenhum destinatario)', { statusCode: 400 });
+            }
+            ensureAckBook(sock);
+        }
         useUserDevicesCache = useUserDevicesCache !== false;
         useCachedGroupMetadata = useCachedGroupMetadata !== false && !isStatus;
         const participants = [];
@@ -604,6 +614,9 @@ export const makeMessagesSocket = (config) => {
                 }
                 const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false);
                 devices.push(...additionalDevices);
+                if (isStatus && !devices.length) {
+                    throw new Boom('status sem devices: nenhum aparelho encontrado p/ a audiencia (statusJidList sem devices validos)', { statusCode: 500 });
+                }
                 if (isGroup) {
                     additionalAttributes = {
                         ...additionalAttributes,
@@ -626,7 +639,7 @@ export const makeMessagesSocket = (config) => {
                     if (!userMsgMap.size) fallbackPatchedMsg = patched.find(p => p.message)?.message || message;
 
                     const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid';
-                    const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId;
+                    const groupSenderIdentity = isStatus ? meId : (groupAddressingMode === 'lid' && meLid ? meLid : meId); // status@broadcast: identidade PN (audiencia PN), nao LID
                     const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
                         group: destinationJid,
                         data: encodeWAMessage(fallbackPatchedMsg),
@@ -667,7 +680,7 @@ export const makeMessagesSocket = (config) => {
                     const bytes = encodeWAMessage(patched);
                     reportingMessage = patched;
                     const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid';
-                    const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId;
+                    const groupSenderIdentity = isStatus ? meId : (groupAddressingMode === 'lid' && meLid ? meLid : meId); // status@broadcast: identidade PN (audiencia PN), nao LID
                     const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
                         group: destinationJid,
                         data: bytes,
@@ -966,6 +979,16 @@ export const makeMessagesSocket = (config) => {
             }
             logger.debug({ msgId }, `sending message to ${participants.length} devices`);
             await sendNode(stanza);
+            if (isStatus && !isRetryResend) {
+                const ack = await waitForMessageAck(sock, msgId, { timeoutMs: ackTimeoutMs ?? 20000 });
+                if (!ack.ok && ack.timeout) {
+                    throw new Boom(`status sem ack do servidor em ${Math.round((ackTimeoutMs ?? 20000) / 1000)}s (id ${msgId}): nao confirmado, nao postado`, { statusCode: 408 });
+                }
+                if (!ack.ok) {
+                    throw new Boom(`status rejeitado pelo servidor (ack erro ${ack.error}, id ${msgId}): nao postado`, { statusCode: Number(ack.error) || 500 });
+                }
+                logger.debug({ msgId }, 'status ack confirmado pelo servidor');
+            }
 
             const isProtocolMsg = !!innerMessage?.protocolMessage;
             const isBotOrPSA = destinationJid === PSA_WID || isJidBot(destinationJid) || isJidMetaAI(destinationJid);
@@ -1389,11 +1412,19 @@ export const makeMessagesSocket = (config) => {
                     });
                     delete content.ai;
                 }
+                if (jid === 'status@broadcast' && (content.image || content.video || content.audio)) {
+                    const inner = normalizeMessageContent(fullMsg.message) || {};
+                    const media = inner.imageMessage || inner.videoMessage || inner.audioMessage;
+                    if (!media || !(media.url || media.directPath)) {
+                        throw new Boom('status de midia sem upload: mensagem gerada sem url/directPath (upload falhou), nao postado', { statusCode: 500 });
+                    }
+                }
                 await relayMessage(jid, fullMsg.message, {
                     messageId: fullMsg.key.id,
                     useCachedGroupMetadata: options.useCachedGroupMetadata,
                     addBizAttributes: isNeedBizAttrs,
                     statusJidList: options.statusJidList,
+                    ackTimeoutMs: options.ackTimeoutMs,
                     additionalAttributes,
                     additionalNodes
                 });

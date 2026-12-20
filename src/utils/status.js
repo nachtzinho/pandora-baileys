@@ -13,7 +13,7 @@ const ackBooks = new WeakMap()
  * Start tracking server message acks on a socket so status reactions can verify
  * whether each delivery route was accepted or rejected (e.g. error 479).
  */
-function ensureAckBook(sock) {
+export function ensureAckBook(sock) {
 	let map = ackBooks.get(sock)
 	if (!map) {
 		map = new Map()
@@ -26,6 +26,25 @@ function ensureAckBook(sock) {
 		})
 	}
 	return map
+}
+
+/**
+ * Wait for the server ack (CB:ack,class:message) of one outgoing message.
+ * The ack book listener must be installed before the stanza is sent
+ * (ensureAckBook), otherwise a fast ack can be missed. Resolves
+ * { ok:true, ack } | { ok:false, error } | { ok:false, timeout:true }.
+ * A local message id alone is NOT proof the server accepted anything.
+ */
+export async function waitForMessageAck(sock, id, { timeoutMs = 20000 } = {}) {
+	if (!id) return { ok: false, error: 'missing-id' }
+	const map = ensureAckBook(sock)
+	const deadline = Date.now() + Math.max(0, timeoutMs)
+	for (;;) {
+		const ack = map.get(id)
+		if (ack) return ack.error ? { ok: false, error: String(ack.error), ack } : { ok: true, ack }
+		if (Date.now() >= deadline) return { ok: false, timeout: true }
+		await sleep(Math.min(100, Math.max(1, deadline - Date.now())))
+	}
 }
 
 function sleep(ms) {

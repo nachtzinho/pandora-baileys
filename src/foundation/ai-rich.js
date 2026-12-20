@@ -629,8 +629,8 @@ export function attachAIRich(result, config = {}) {
 	}
 
 	result.sendStatus = async (content, options = {}) => {
-		const provided = options.statusJidList || content?.statusJidList || sock.statusJidList || []
-		if (!provided.length) throw new Error('sendStatus requires statusJidList')
+		const provided = [...new Set((options.statusJidList || content?.statusJidList || sock.statusJidList || []).filter(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)))]
+		if (!provided.length) throw new Error('sendStatus requires statusJidList (audiencia PN/LID valida)')
 		return result.sendMessage(STATUS_JID, { ...content, status: true }, { ...options, broadcast: true, statusJidList: provided })
 	}
 
