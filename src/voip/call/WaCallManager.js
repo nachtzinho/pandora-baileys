@@ -6,7 +6,7 @@ import { resolvePositive, toError } from '../shim/util.js';
 import { generateCallKey } from '../crypto/encryption.js';
 import { WaAudioEngine } from '../media/WaAudioEngine.js';
 import { parseRelayFromAck } from '../relay/relay-ack.js';
-import { buildOfferStanza, decryptCallKey, extractNodeInfo, generateCallId } from '../signaling/signaling.js';
+import { buildGroupOfferStanza, buildOfferStanza, decryptCallKey, extractNodeInfo, generateCallId } from '../signaling/signaling.js';
 import { CallDirection, CallMediaType, CallState, EndCallReason } from '../types.js';
 import { CallInfo } from './call-state.js';
 import { WaCallMediaSession } from './WaCallMediaSession.js';
@@ -32,16 +32,20 @@ export class WaCallManager extends EventEmitter {
         const mediaType = options.isVideo ? CallMediaType.Video : CallMediaType.Audio;
         const creds = this.deps.authClient.getCurrentCredentials();
         const callCreator = creds?.meLid || creds?.meJid || '';
-        const peerJid = await this.resolvePeerLid(options.peerJid);
+        const isGroup = !!(options.groupJid && Array.isArray(options.participants) && options.participants.length);
+        const peerJid = isGroup ? `${callId}@call` : await this.resolvePeerLid(options.peerJid);
         const info = CallInfo.newOutgoing(callId, peerJid, callCreator, mediaType);
+        if (isGroup) info.groupJid = options.groupJid;
         const callKey = generateCallKey();
         info.encryptionKey = callKey;
         const session = this.createSession(info, { videoConfig: options.videoConfig });
         try {
             session.resetOutgoingFlags();
             const selfLid = creds?.meLid || creds?.meJid || '';
-            await session.initMedia(selfLid, peerJid);
-            const offerStanza = await buildOfferStanza(this.deps, this.stores, callId, callKey, peerJid, options.isVideo ?? false, this.logger.child({ component: 'signaling' }));
+            await session.initMedia(selfLid, isGroup ? options.participants[0] : peerJid);
+            const offerStanza = isGroup
+                ? await buildGroupOfferStanza(this.deps, this.stores, callId, callKey, options.groupJid, options.participants, options.isVideo ?? false, this.logger.child({ component: 'signaling' }))
+                : await buildOfferStanza(this.deps, this.stores, callId, callKey, peerJid, options.isVideo ?? false, this.logger.child({ component: 'signaling' }));
             await this.deps.lowLevelCoordinator.sendNode(offerStanza);
         }
         catch (err) {

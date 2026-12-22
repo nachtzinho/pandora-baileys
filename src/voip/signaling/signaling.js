@@ -200,6 +200,42 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
     });
     return stanza;
 }
+export async function buildGroupOfferStanza(deps, stores, callId, callKey, groupJid, participantJids, isVideo, logger) {
+    const log = logger ?? createNoopLogger();
+    const creds = deps.authClient.getCurrentCredentials();
+    const callCreator = creds?.meLid || creds?.meJid || '';
+    const synced = await deps.signalDeviceSync.syncDeviceList(participantJids);
+    const devices = synced.flatMap((entry) => entry.deviceJids);
+    if (devices.length === 0) {
+        throw new Error('no device sessions to encrypt the group call offer');
+    }
+    const { nodes: destinations, shouldIncludeDeviceIdentity } = await buildCallParticipantNodes(deps, devices, callKey);
+    const offerContent = [
+        { tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined },
+        { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined },
+        { tag: 'net', attrs: { medium: '3' }, content: undefined },
+        { tag: 'capability', attrs: { ver: '1' }, content: CAPABILITY_OFFER },
+        { tag: 'destination', attrs: {}, content: destinations },
+        { tag: 'encopt', attrs: { keygen: '2' }, content: undefined }
+    ];
+    if (shouldIncludeDeviceIdentity && creds?.signedIdentity) {
+        offerContent.push({ tag: 'device-identity', attrs: {}, content: creds.signedIdentity });
+    }
+    if (isVideo) {
+        offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
+    }
+    const stanza = {
+        tag: 'call',
+        attrs: { to: `${callId}@call`, id: generateCallStanzaId() },
+        content: [{
+            tag: 'offer',
+            attrs: { 'call-id': callId, 'call-creator': callCreator, 'group-jid': groupJid, joinable: '1', type: 'group' },
+            content: offerContent
+        }]
+    };
+    log.debug('[DIAG] group offer stanza', { groupJid, participantCount: participantJids.length, deviceCount: devices.length });
+    return stanza;
+}
 export async function buildAcceptStanza(deps, callId, callKey, peerJid, callCreator, isVideo) {
     await deps.messageDispatch.syncSignalSession(callCreator);
     const bytes = await encodeWAMessage({ call: { callKey } });

@@ -268,6 +268,31 @@ export class VoipClient {
         });
         return call;
     };
+    callGroup = async (groupJid, participants, opts = {}) => {
+        const coordinator = this.#coordinator;
+        if (!this.#sock || !coordinator)
+            throw new Error('Not connected. Call connect() first.');
+        const list = [...new Set((participants || []).filter(Boolean))];
+        if (!groupJid || !list.length)
+            throw new Error('callGroup needs groupJid and at least one participant.');
+        const durationMs = opts.durationMs ?? 120_000;
+        const audioFile = opts.audioSource && opts.audioSource !== 'silence' ? opts.audioSource : undefined;
+        const callId = await coordinator.startCall({
+            groupJid,
+            participants: list,
+            isVideo: !!opts.isVideo,
+            audioFile,
+            videoConfig: opts.videoConfig
+        });
+        if (this.#coordinator !== coordinator) {
+            throw new Error('Connection closed while placing the group call.');
+        }
+        if (audioFile) {
+            try { await coordinator.loadAudio(callId, audioFile); }
+            catch (e) { console.error(`[ VOIP ] Failed to load audio for group call ${callId}:`, e?.message || e); }
+        }
+        return this.#track(coordinator, callId, durationMs);
+    };
     answer = async (callId, opts = {}) => {
         const coordinator = this.#coordinator;
         if (!this.#sock || !coordinator)

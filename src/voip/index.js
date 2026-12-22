@@ -487,6 +487,18 @@ export default class Voip {
             videoConfig,
         }));
     }
+    async callGroup(groupJid, participants, media, resolution, options = {}) {
+        this.#assertCapacity();
+        const list = [...new Set((Array.isArray(participants) ? participants : [participants]).filter(Boolean))];
+        if (!groupJid || !list.length)
+            throw new Error('callGroup needs groupJid and at least one participant.');
+        return this.#launch(groupJid, media, resolution, options, (client, first, videoConfig) => client.callGroup(groupJid, list, {
+            audioSource: first.source,
+            isVideo: first.kind === 'video',
+            durationMs: 0,
+            videoConfig,
+        }));
+    }
     async accept(callId, media, resolution, options = {}) {
         await this.listen();
         this.#assertCapacity();
