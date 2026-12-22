@@ -64,7 +64,7 @@ export class ActiveCall extends EventEmitter {
     _onState(call) {
         if (call.callId !== this.callId)
             return;
-        const participantJids = call.relayData?.participantJids || [];
+        const participantJids = [...(call.relayData?.participantJids||[]), ...(call.groupParticipants||[]).filter(u=>!u.state||['connected','active','joined','in_call','incall','1'].includes(String(u.state).toLowerCase())).flatMap(u=>u.devices?.length?u.devices:[u.jid])];
         const users = new Set(participantJids.map((j) => String(j).split(':')[0]).filter((j) => j && !j.endsWith('@call')));
         const before = this.#participants.size;
         for (const u of users) this.#participants.add(u);
@@ -82,7 +82,7 @@ export class ActiveCall extends EventEmitter {
             this.emit('participant_joined', { count: this.#participants.size, participants: [...this.#participants] });
         if (call.isRinging)
             this.emit('ringing');
-        if (call.isActive && !this.#connectedEmitted) {
+        if ((call.isActive || (call.groupJid && call.offerAckAt)) && !this.#connectedEmitted) {
             this.#connectedEmitted = true;
             if (!this.#participants.size) this.#participants.add('peer');
             this.emit('participant_joined', { count: this.#participants.size, participants: [...this.#participants] });
@@ -295,6 +295,7 @@ export class VoipClient {
             if (this.#activeCalls.get(callId) === call)
                 this.#activeCalls.delete(callId);
         });
+        const cur=coordinator.getCall?.(callId); if(cur) call._onState(cur);
         return call;
     };
     callGroup = async (groupJid, participants, opts = {}) => {

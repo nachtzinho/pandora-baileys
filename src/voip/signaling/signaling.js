@@ -26,7 +26,7 @@ export function extractNodeInfo(node) {
     return {
         tag: innerNode.tag,
         peerJid: node.attrs.from,
-        callId: innerNode.attrs?.['call-id'] || '',
+        callId: innerNode.attrs?.['call-id'] || node.attrs?.['call-id'] || (Array.isArray(innerNode.content)?innerNode.content.find(c=>c.attrs?.['call-id'])?.attrs['call-id']:'') || '',
         peerPlatform: node.attrs.platform || '',
         peerAppVersion: node.attrs.version || '',
         epochId: innerNode.attrs?.e,

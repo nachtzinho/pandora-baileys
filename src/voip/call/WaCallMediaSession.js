@@ -560,8 +560,8 @@ export class WaCallMediaSession {
         if (!this.info.groupJid || !this.info.relayData?.endpoints?.length) return;
         const meId = this.deps.authClient.getCurrentCredentials()?.meJid ?? '';
         const destinations = (this.info.relayData.participantJids || []).filter((j) => toUserJid(j) !== toUserJid(this.info.callCreator));
-        const relays = this.info.relayData.endpoints.filter((e) => e.relayName);
-        if (!relays.length) return;
+        const relays = this.info.relayData.endpoints.filter((e) => e.addressBytes).map((e,i)=>({...e,relayName:e.relayName||e.name||String(e.relayId??i)}));
+        if (!relays.length) { this.logger.warn('group relaylatency skipped: no relay endpoints'); return; }
         const fresh = [...new Set((targets || []).filter(Boolean).map(toUserJid))].filter((t) => !this.groupRelayLatencySentTo.has(t));
         if (!fresh.length && this.groupRelayAnnounced) return;
         fresh.forEach((t) => this.groupRelayLatencySentTo.add(t));
@@ -583,13 +583,13 @@ export class WaCallMediaSession {
     }
     async handleGroupInfo(groupInfo) {
         if (!groupInfo) return;
-        const users = [...getNodeChildrenByTag(groupInfo, 'user'), ...getNodeChildrenByTag(groupInfo, 'participant')];
+        const users=[]; const walk=(n)=>{for(const c of (Array.isArray(n?.content)?n.content:[])){if(c.tag==='user'||c.tag==='participant')users.push(c); else walk(c);}}; walk(groupInfo);
         const roster = users.map((u) => ({
-            jid: u.attrs?.jid, state: u.attrs?.state,
+            jid: u.attrs?.jid||u.attrs?.lid||u.attrs?.pn, state: String(u.attrs?.state||u.attrs?.status||'').toLowerCase(),
             devices: getNodeChildrenByTag(u, 'device').map((d) => d.attrs?.jid).filter(Boolean)
         })).filter((u) => u.jid);
         this.info.groupParticipants = roster;
-        const connected = roster.filter((u) => u.state === 'connected');
+        const connected = roster.filter((u) => ['connected','active','joined','in_call','incall','1'].includes(u.state) || u.devices.length); this.logger.media('group roster update',{callId:this.info.callId,roster:roster.length,connected:connected.length,states:roster.map(u=>u.state)});
         const creds = this.deps.authClient.getCurrentCredentials();
         const selfBase = toUserJid(creds?.meLid || creds?.meJid || '');
         const others = connected.filter((u) => toUserJid(u.jid) !== selfBase);
@@ -625,10 +625,10 @@ export class WaCallMediaSession {
     }
     async handleCallGroupUpdate(node) {
         const inner = getFirstNodeChild(node);
-        const groupInfo = inner ? [...(inner.content || [])].find((c) => c.tag === 'group_info') : null;
+        let groupInfo=null; const find=(n)=>{if(groupInfo||!n)return; if(n.tag==='group_info'){groupInfo=n;return;} for(const c of (Array.isArray(n.content)?n.content:[]))find(c);}; find(node);
         await this.handleGroupInfo(groupInfo);
         const relays = extractRelayEndpoints(inner || node);
-        if (relays.length && !this.sctpRelay.hasConnection()) await this.connectRelays(relays);
+        if (relays.length && !this.sctpRelay.hasConnection()) await this.connectRelays(relays); if(this.info.groupJid){this.sendGroupRelayLatency().catch(()=>{}); this.scheduleMediaFlow(300);}
     }
     async handleCallEncRekey(node, peerJid) {
         const inner = getFirstNodeChild(node);
@@ -733,7 +733,7 @@ export class WaCallMediaSession {
                 }
             }
             await this.connectRelays(relays);
-            if (this.info.groupJid) { await this.sendGroupRelayLatency(peerJids); if (this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300); }
+            if (this.info.groupJid) { await this.sendGroupRelayLatency(peerJids); this.scheduleMediaFlow(300); }
             if (this.srtpSession &&
                 this.rtpSession &&
                 this.opusCodec &&
@@ -1552,15 +1552,19 @@ export class WaCallMediaSession {
         this.realAudioSendCount = 0;
     }
     scheduleMediaFlow(delayMs = 300) {
-        if (this.mediaFlowStarted || this.mediaStartTimer || this.info.isEnded) return;
+        if (this.info.isEnded) return;
+        if (this.mediaFlowStarted) { this.startMediaFlow(); return; }
+        if (this.mediaStartTimer) return;
         this.mediaStartTimer = setTimeout(() => {
             this.mediaStartTimer = null;
-            if (!this.info.isEnded && this.sctpRelay.hasConnection()) this.startMediaFlow();
+            if (this.info.isEnded) return;
+            if (this.sctpRelay.hasConnection() || this.info.groupJid) this.startMediaFlow();
+            else this.scheduleMediaFlow(1000);
         }, delayMs);
         this.mediaStartTimer.unref?.();
     }
     onRelayConnected() {
-        if (this.info.groupJid && this.info.stateData.state === CallState.Ringing) {
+        if (this.info.groupJid) { this.logger.media('group relay connected, starting media',{callId:this.info.callId,state:this.info.stateData.state});
             try { this.info.applyTransition({ type: 'media_connected' }); this.delegate.emitState(this.info); } catch {}
             this.scheduleMediaFlow(300);
             return;

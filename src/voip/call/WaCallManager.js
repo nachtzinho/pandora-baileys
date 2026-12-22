@@ -271,8 +271,7 @@ export class WaCallManager extends EventEmitter {
         await session.handleCallTransport(node);
     }
     async handleCallGroupUpdate(node, peerJid) {
-        const session = this.resolveSessionFromNode(node) || this.resolveSessionForOfferAck(node);
-        if (session) await session.handleCallGroupUpdate(node, peerJid);
+        let session = this.resolveSessionFromNode(node) || this.resolveSessionForOfferAck(node); if(!session){const g=[...this.calls.values()].filter(x=>x.info.groupJid&&!x.info.isEnded); if(g.length===1)session=g[0];} this.logger.media?.('group_update routed',{found:!!session}); if (session) await session.handleCallGroupUpdate(node, peerJid);
     }
     async handleCallEncRekey(node, peerJid) {
         const session = this.resolveSessionFromNode(node);
