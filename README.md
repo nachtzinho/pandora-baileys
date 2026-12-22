@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/nazuna-banner.svg" alt="Nazuna" width="720">
+
 # 🔮 @pandora/baileys
 
 **Biblioteca completa para conectar no WhatsApp pelo Node.js, feita para bots.**
