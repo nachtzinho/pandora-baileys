@@ -64,7 +64,7 @@ export class ActiveCall extends EventEmitter {
     _onState(call) {
         if (call.callId !== this.callId)
             return;
-        const participantJids = [...(call.relayData?.participantJids||[]), ...(call.groupParticipants||[]).filter(u=>!u.state||['connected','active','joined','in_call','incall','1'].includes(String(u.state).toLowerCase())).flatMap(u=>u.devices?.length?u.devices:[u.jid])];
+        const participantJids = [...(call.relayData?.participantJids||[]), ...(call.groupParticipants||[]).filter(u=>['connected','active','joined','in_call','incall','1'].includes(String(u.state).toLowerCase())).flatMap(u=>u.devices?.length?u.devices:[u.jid])];
         const users = new Set(participantJids.map((j) => String(j).split(':')[0]).filter((j) => j && !j.endsWith('@call')));
         const before = this.#participants.size;
         for (const u of users) this.#participants.add(u);
@@ -90,6 +90,7 @@ export class ActiveCall extends EventEmitter {
         }
     }
     get participants() { return this.#participants.size; }
+    diagnostics = () => this.#coordinator.diagnostics?.(this.callId) || null;
     get confirmed() { return !!this.#coordinator.getCall?.(this.callId)?.offerAckAt; }
     _onEnded(call) {
         if (call.callId !== this.callId)

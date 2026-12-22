@@ -160,6 +160,7 @@ export class WaCallManager extends EventEmitter {
     getFeedWatermarksMs() {
         return WaAudioEngine.feedWatermarksMs();
     }
+    diagnostics(callId) { return this.calls.get(callId)?.diagnostics?.() || null; }
     getCall(callId) {
         return this.calls.get(callId)?.info ?? null;
     }

@@ -483,6 +483,7 @@ await voip.call('5511999999999', ['musica1.mp3', 'musica2.mp3'])
 await voip.call('5511999999999', 'silence')          // só liga, sem tocar nada
 await voip.call('5511999999999', 'video.mp4', '480p') // chamada de vídeo
 await voip.callGroup(grupoJid, participantes, 'video.mp4', '480p') // vídeo na call do grupo
+console.log(callGrupo.diagnostics()) // relay, allocation/binding, RTP/SRTP, SSRC e rekey (sem chaves)
 await voip.call('5511999999999', { image: 'foto.jpg' }) // câmera simulada: imagem em loop com zoom leve
 
 // Controles durante a call

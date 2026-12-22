@@ -95,6 +95,11 @@ export class WaCallMediaSession {
     lastRekeyTx = null;
     groupRelayLatencySentTo = new Set();
     groupKeyDeliveredTo = new Set();
+    groupJoinedDevices = new Set();
+    groupRosterStates = [];
+    groupRekeyTx = null;
+    groupRelayLatencyAt = 0;
+    groupTransportAt = 0;
     constructor(options) {
         this.deps = options.deps;
         this.logger = options.logger;
@@ -557,7 +562,7 @@ export class WaCallMediaSession {
         this.groupHeartbeatTimer.unref?.();
     }
     async sendGroupRelayLatency(targets) {
-        if (!this.info.groupJid || !this.info.relayData?.endpoints?.length) return;
+        if (!this.info.groupJid || !this.info.relayData?.endpoints?.length || !this.sctpRelay.hasConnection()) return;
         const meId = this.deps.authClient.getCurrentCredentials()?.meJid ?? '';
         const destinations = (this.info.relayData.participantJids || []).filter((j) => toUserJid(j) !== toUserJid(this.info.callCreator));
         const relays = this.info.relayData.endpoints.filter((e) => e.addressBytes).map((e,i)=>({...e,relayName:e.relayName||e.name||String(e.relayId??i)}));
@@ -575,7 +580,7 @@ export class WaCallMediaSession {
                 await this.deps.lowLevelCoordinator.sendNode(node);
                 first = false;
             }
-            await this.deps.lowLevelCoordinator.sendNode(buildTransportStanza(callAddr, this.info.callId, this.info.callCreator, meId, '4', '0'));
+            await this.deps.lowLevelCoordinator.sendNode(buildTransportStanza(callAddr, this.info.callId, this.info.callCreator, meId, '4', '0', relays[0])); this.groupRelayLatencyAt=Date.now(); this.groupTransportAt=Date.now();
             await this.deps.lowLevelCoordinator.sendNode(buildMuteV2Stanza(callAddr, this.info.callId, this.info.callCreator, 0, meId));
             this.groupRelayAnnounced = true;
             this.logger.media('group relaylatency+transport sent', { callId: this.info.callId, relays: relays.length });
@@ -589,7 +594,7 @@ export class WaCallMediaSession {
             devices: getNodeChildrenByTag(u, 'device').map((d) => d.attrs?.jid).filter(Boolean)
         })).filter((u) => u.jid);
         this.info.groupParticipants = roster;
-        const connected = roster.filter((u) => ['connected','active','joined','in_call','incall','1'].includes(u.state) || u.devices.length); this.logger.media('group roster update',{callId:this.info.callId,roster:roster.length,connected:connected.length,states:roster.map(u=>u.state)});
+        const connected = roster.filter((u) => ['connected','active','joined','in_call','incall','1'].includes(u.state)); this.groupRosterStates=roster.map(u=>u.state||'sem-estado'); this.logger.media('group roster update',{callId:this.info.callId,roster:roster.length,connected:connected.length,states:roster.map(u=>u.state)});
         const creds = this.deps.authClient.getCurrentCredentials();
         const selfBase = toUserJid(creds?.meLid || creds?.meJid || '');
         const others = connected.filter((u) => toUserJid(u.jid) !== selfBase);
@@ -601,25 +606,25 @@ export class WaCallMediaSession {
         }
         const rekey = groupInfo.attrs?.rekey;
         const txAttr = Number(groupInfo.attrs?.['transaction-id']);
-        const needRekey = others.length && ((rekey && rekey !== '0') || !this.groupKeyDeliveredTo?.size || others.some((u) => !this.groupKeyDeliveredTo.has(toUserJid(u.jid))));
+        const joinedDevices = [...new Set(others.flatMap((u) => u.devices.length ? u.devices : (this.info.relayData?.participantJids || []).filter((j) => toUserJid(j) === toUserJid(u.jid))))];
+        joinedDevices.forEach((d)=>this.groupJoinedDevices.add(d));
+        const selfConnected = connected.some((u)=>toUserJid(u.jid)===selfBase);
+        const needRekey = !!(rekey && rekey !== '0' && selfConnected && others.length && Number.isFinite(txAttr) && txAttr !== this.lastRekeyTx);
         if (needRekey) {
-            const tx = Number.isFinite(txAttr) && txAttr !== this.lastRekeyTx ? txAttr : (this.lastRekeyTx || 0) + 1;
-            const devices = [...new Set(others.flatMap((u) => u.devices.length ? u.devices : (this.info.relayData?.participantJids || []).filter((j) => toUserJid(j) === toUserJid(u.jid))))];
+            const tx = txAttr;
+            const devices = joinedDevices;
             if (!devices.length) { this.logger.warn('group rekey skipped: no device jid for connected participants'); }
             else {
                 const callKey = generateCallKey();
+                this.lastRekeyTx = tx; this.groupRekeyTx = tx;
+                this.info.encryptionKey = callKey;
+                this.initSrtpKeys?.();
                 let sent = 0;
                 for (const device of devices) {
-                    try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); sent++; }
+                    try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); sent++; this.groupKeyDeliveredTo.add(device); }
                     catch (err) { this.logger.warn('group rekey send failed', { message: toError(err).message }); }
                 }
-                if (sent === devices.length) {
-                    this.lastRekeyTx = tx;
-                    this.info.encryptionKey = callKey;
-                    this.groupKeyDeliveredTo = new Set(others.map((u) => toUserJid(u.jid)));
-                    this.initSrtpKeys?.();
-                    this.logger.media('group enc_rekey sent', { callId: this.info.callId, devices: sent, tx });
-                } else this.logger.warn('group rekey incomplete, key not rotated', { sent, total: devices.length });
+                this.logger.media('group enc_rekey sent', { callId: this.info.callId, devices: sent, total: devices.length, tx });
             }
         }
     }
@@ -659,7 +664,6 @@ export class WaCallMediaSession {
         const { relays, participantJids, uuid, selfPid, peerPid, hbhKey } = parseRelayFromAck(node);
         this.info.offerAckAt = Date.now();
         this.startGroupHeartbeat();
-        await this.handleGroupInfo([...(node.content || [])].find((c) => c.tag === 'group_info') || [...(getFirstNodeChild(node)?.content || [])].find((c) => c.tag === 'group_info'));
         this.info.offerAckError = null;
         this.delegate.emitOfferAck?.(this.info, { ok: true, relayCount: relays.length, participantCount: participantJids.length });
         this.delegate.emitState?.(this.info);
@@ -733,7 +737,7 @@ export class WaCallMediaSession {
                 }
             }
             await this.connectRelays(relays);
-            if (this.info.groupJid) { await this.sendGroupRelayLatency(peerJids); this.scheduleMediaFlow(300); }
+            if (this.info.groupJid) { await this.handleGroupInfo([...(node.content || [])].find((c) => c.tag === 'group_info') || [...(getFirstNodeChild(node)?.content || [])].find((c) => c.tag === 'group_info')); await this.sendGroupRelayLatency(peerJids); this.scheduleMediaFlow(300); }
             if (this.srtpSession &&
                 this.rtpSession &&
                 this.opusCodec &&
@@ -1566,7 +1570,7 @@ export class WaCallMediaSession {
     onRelayConnected() {
         if (this.info.groupJid) { this.logger.media('group relay connected, starting media',{callId:this.info.callId,state:this.info.stateData.state});
             try { this.info.applyTransition({ type: 'media_connected' }); this.delegate.emitState(this.info); } catch {}
-            this.scheduleMediaFlow(300);
+            this.sendGroupRelayLatency().catch(()=>{}); this.scheduleMediaFlow(300);
             return;
         }
         if (this.info.stateData.state === CallState.Connecting) {
@@ -1771,6 +1775,10 @@ export class WaCallMediaSession {
                 });
             }
         }
+    }
+    diagnostics() {
+        const relay = this.sctpRelay.getDiagnostics?.() || {};
+        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, keyTx:this.groupRekeyTx, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0 };
     }
     async connectRelays(endpoints) {
         this.logger.debug('connecting relays', {

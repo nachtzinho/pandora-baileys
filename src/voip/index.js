@@ -290,6 +290,7 @@ class VoipCall extends EventEmitter {
     get ended() { return this.#ended; }
     get participants() { return Math.max(this.#participants, this.#activeCall?.participants || 0); }
     get confirmed() { return !!this.#activeCall?.confirmed; }
+    diagnostics() { return this.#activeCall?.diagnostics?.() || null; }
     get lastActivityAt() { return this.#lastActivityAt; }
     get currentItem() { return this.#currentItem; }
     get itemEndsAt() { return this.#itemEndsAt; }

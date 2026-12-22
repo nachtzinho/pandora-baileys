@@ -79,9 +79,8 @@ export class WaManualRelay extends EventEmitter {
     this.streamSsrcs = out;
   }
 
-  getRxStunStats() {
-    return { ...this.rxStun };
-  }
+  getRxStunStats() { return { ...this.rxStun }; }
+  getDiagnostics() { return { ...this.rxStun, connected:this.getConnectedCount(), sent:this.stats.sent, received:this.stats.received }; }
 
   setVideoSsrc(ssrc) {
     this.videoSsrc = ssrc;
@@ -118,7 +117,7 @@ export class WaManualRelay extends EventEmitter {
         rawToken: relay.rawToken,
         key: relay.key,
         relayId: relay.relayId,
-        name: relay.name || 'unknown',
+        name: relay.name || 'unknown', advertisedPort: relay.port || port,
         authTokenId: relay.authTokenId,
         isFna: relay.isFna
       });
@@ -453,7 +452,7 @@ export class WaManualRelay extends EventEmitter {
       : [this.audioSsrc, 0, 0, this.videoSsrc || 0, 0, 0, 0, 0, 0];
     streamSsrcs[0] = this.audioSsrc;
     const descriptors = createWasmStreamDescriptors(streamSsrcs);
-    const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.port);
+    const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
     this.sendToChannel(conn, conn.allocatePacket);
     this.logger.trace('allocate sent', { connectionId, size: packet.length });

@@ -12,6 +12,7 @@ export function parseRelayFromAck(ackNode) {
     if (!ackNode.content || !Array.isArray(ackNode.content)) {
         return { relays, participantJids, uuid };
     }
+    const collectUsers=(n)=>{for(const c of (Array.isArray(n?.content)?n.content:[])){if(c.tag==='user'&&Array.isArray(c.content)){for(const d of c.content){if(d.tag==='device'&&d.attrs?.jid&&!participantSeen.has(d.attrs.jid)){participantSeen.add(d.attrs.jid);participantJids.push(d.attrs.jid);}}} collectUsers(c);}}; collectUsers(ackNode);
     for (const child of ackNode.content) {
         if (typeof child !== 'object' || !('tag' in child))
             continue;
@@ -99,7 +100,7 @@ export function parseRelayFromAck(ackNode) {
             }
         }
         for (const rcNode of getNodeChildrenByTag(relayNode, 'te2')) {
-            const tokenId = rcNode.attrs?.token_id || '0';
+            const tokenId = rcNode.attrs?.token_id || rcNode.attrs?.xtoken_id || '0';
             const authTokenId = rcNode.attrs?.auth_token_id || '';
             const token = tokens.get(tokenId) || '';
             const authToken = authTokenId ? authTokens.get(authTokenId) : undefined;

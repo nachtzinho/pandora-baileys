@@ -75,6 +75,7 @@ export class WaVoipCoordinator {
     getFeedWatermarksMs() {
         return this.manager.getFeedWatermarksMs();
     }
+    diagnostics(callId) { return this.manager.diagnostics(callId); }
     getCall(callId) {
         return this.manager.getCall(callId);
     }

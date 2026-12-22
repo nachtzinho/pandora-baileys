@@ -410,7 +410,7 @@ export function buildRelayLatencyStanza(peerJid, callId, callCreator, relays, de
         ]
     };
 }
-export function buildTransportStanza(peerJid, callId, callCreator, meId, messageType = '0', p2pCandRound = '0') {
+export function buildTransportStanza(peerJid, callId, callCreator, meId, messageType = '0', p2pCandRound = '0', relay = null) {
     return {
         tag: 'call',
         attrs: { to: peerJid, id: generateCallStanzaId() },
@@ -424,6 +424,7 @@ export function buildTransportStanza(peerJid, callId, callCreator, meId, message
                     'p2p-cand-round': p2pCandRound
                 },
                 content: [
+                    ...(relay?.addressBytes ? [{ tag:'te', attrs:{ priority:'1', relay_name: relay.relayName || relay.name || '' }, content: relay.addressBytes }] : []),
                     {
                         tag: 'net',
                         attrs: { medium: '2', protocol: '0' },
