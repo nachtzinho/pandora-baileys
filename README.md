@@ -2,20 +2,23 @@
 
 # 🔮 @pandora/baileys
 
-**Biblioteca WhatsApp Web completa, limpa e sem dependências — feita para bots.**
+**Biblioteca completa para conectar no WhatsApp pelo Node.js, feita para bots.**
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+Sem navegador, sem Puppeteer e sem dependências externas.
+
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.8-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#por-que-a-pandorabaileys)
+[![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)
-[![auto-follow](https://img.shields.io/badge/auto--follow-removido-red?style=flat-square)](#seguran%C3%A7a-e-limpeza)
 
-[Instalação](#instala%C3%A7%C3%A3o) •
-[Início rápido](#in%C3%ADcio-r%C3%A1pido) •
-[Enviar mensagens](#enviar-mensagens) •
+[Instalação](#instalação) •
+[Exemplo completo](#exemplo-completo-um-bot-funcionando) •
+[Mensagens](#enviar-mensagens) •
 [Eventos](#eventos) •
 [Grupos e canais](#grupos-comunidades-e-canais) •
-[Segurança](#seguran%C3%A7a-e-limpeza)
+[Status](#status) •
+[Chamadas](#chamadas-voip) •
+[Configuração](#configuração)
 
 </div>
 
@@ -23,71 +26,82 @@
 
 ## O que é
 
-A **@pandora/baileys** é uma biblioteca para conectar no WhatsApp Web (multi-device) direto do Node.js, no estilo da [Baileys](https://github.com/WhiskeySockets/Baileys): você cria um socket, pareia com QR code ou código de pareamento, escuta eventos e envia mensagens — sem navegador, sem Puppeteer e **sem nenhuma dependência externa**.
+A **@pandora/baileys** conecta um número de WhatsApp como aparelho vinculado, direto do Node.js. Você cria um socket, pareia com QR code ou código de pareamento, escuta eventos (mensagem chegou, entrou no grupo, chamada recebida…) e envia de volta texto, mídia, botões, listas, enquetes, figurinhas, status e até chamadas de voz com música.
 
-Ela nasceu da junção auditada de duas forks — [`@dnuzi/baileys@0.2.3`](https://www.npmjs.com/package/@dnuzi/baileys) (base, zero dependências) e [`@zervonexx/baileys@6.0.2`](https://www.npmjs.com/package/@zervonexx/baileys) (referência auditada) — com tudo que era abuso de sessão **editado fora**: nada de seguir canal do autor sozinho, banner no import, trava de crédito ou upload da sua mídia para servidor de terceiro. Veja [Segurança e limpeza](#seguran%C3%A7a-e-limpeza).
+Ela foi pensada para quem faz bot:
+
+- 📦 **Zero dependências** — o `npm install` não baixa árvore de pacotes. Roda bem em servidor, PC e até no Termux/Android.
+- 🔘 **Botões e listas nativos** — resposta rápida, abrir link, ligar, copiar código (Pix), lista de opções, carrossel, álbum e enquete, com builders fluentes.
+- 🔊 **Figurinha com áudio em uma mensagem só** — o som vai dentro da figurinha, não como um segundo envio.
+- 📞 **Chamadas de verdade** — ligar para uma pessoa, abrir chamada de grupo, tocar música na call, aceitar, recusar e gravar.
+- 👥 **Grupos, comunidades e canais** — criar, administrar, convidar, aprovar entrada, seguir canal manualmente, reagir em postagem.
+- 🟢 **Status completo** — postar texto/foto/vídeo/áudio, status de grupo, apagar, reagir e marcar como visto.
+- 💾 **Sessão do seu jeito** — pasta de arquivos, arquivo único, SQLite, MongoDB ou Keyv.
+- ⚡ **459 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
+- 🔕 **Nada automático escondido** — sem banner, sem seguir canal sozinha, sem reagir sozinha, sem enviar sua mídia para servidor de terceiro e sem chamada externa automática. A biblioteca só fala com o WhatsApp quando o seu código manda.
 
 > ⚠️ **Projeto não oficial.** Não é afiliado ao WhatsApp nem à Meta. Use por sua conta e risco, de preferência testando primeiro num número secundário. Automação pode violar os Termos de Serviço do WhatsApp e resultar em banimento do número.
 
-## Por que a @pandora/baileys?
+## O que tem dentro
 
-- 📦 **Zero dependências** — `npm install` não baixa árvore de pacotes; funciona bem até no Termux/Android.
-- 🧹 **Limpa de verdade** — auto-follow, auto-react, banner, doação embutida, install scripts e anti-tamper de crédito removidos e provados por grep.
-- 🔘 **Botões e listas nativos** — quick reply, URL, ligação, copiar código (Pix!), lista single-select, carrossel, álbum, enquete e builders fluentes.
-- 🔊 **Figurinha com áudio em uma mensagem só** — sound sticker nativo, a partir de imagem, vídeo ou figurinha + áudio.
-- 👥 **Grupos, comunidades e canais completos** — criar, administrar, convites, aprovações, newsletter com dezenas de métodos.
-- 💾 **Auth do seu jeito** — multi-file, single-file, SQLite, MongoDB ou Keyv.
-- ⚡ **456 exports** — proto completo, builders, utilidades de mídia, view-once, status, VoIP e mais.
-- 🔕 **Sem chamada externa automática** — `fetchLiveWaWebVersion: false` por padrão; a lib só fala com o WhatsApp.
-
-## Recursos
-
-| Área | O que tem |
+| Área | O que dá para fazer |
 |---|---|
-| Conexão | QR code no terminal, código de pareamento, reconexão por motivo (`DisconnectReason`), presença online/offline |
-| Mensagens | Texto, imagem, vídeo, áudio/PTT, documento, figurinha, localização, contato, reação, enquete, edição, apagar, encaminhar, citar |
-| Interativos | Botões native-flow (reply/URL/call/copy/flow…), lista single-select, carrossel, álbum, produto/pedido/pagamento, evento, AI-rich |
-| Figurinhas | Figurinha com áudio (1 mensagem), sticker react, pack de figurinhas, EXIF pack/autor |
-| Grupos | Criar, metadata, participantes (add/remover/promover), convite, configurações, descrição, efêmero, pedidos de entrada |
-| Comunidades | Criar, vincular grupos, participantes, convites, configurações |
-| Canais (newsletter) | Criar, seguir **só manualmente**, metadata, reagir, buscar mensagens, insights, inscritos, diretório |
-| Status | Postar, mencionar, reagir, marcar visto, audiência |
-| Privacidade/perfil | Foto, nome, recado, bloqueio, configurações de privacidade, etiquetas (labels) |
-| Utilidades | Download de mídia, thumbnail, waveform de áudio, view-once, LID ↔ número, USync, proto `WAProto` completo |
+| **Conexão** | QR code no terminal, código de pareamento, reconexão por motivo, presença online/digitando/gravando |
+| **Mensagens** | Texto, imagem, vídeo, áudio, áudio de voz (PTT), documento, figurinha, localização, contato, reação, enquete, citar, editar, apagar, encaminhar, menções |
+| **Interativos** | Botões (resposta, link, ligação, copiar, catálogo, flow…), lista de opções, carrossel, álbum, produto, pedido, pagamento, evento |
+| **Figurinhas** | Figurinha com áudio em 1 mensagem, pack de figurinhas, reação com figurinha, nome do pack e autor (EXIF) |
+| **Grupos** | Criar, ver participantes, adicionar/remover/promover/rebaixar, link de convite, aprovar entrada, nome, descrição, foto, só admins falam, mensagens temporárias, sair |
+| **Comunidades** | Criar, vincular e desvincular grupos, participantes, convites, configurações |
+| **Canais** | Criar, seguir e deixar de seguir (sempre manual), ver informações, inscritos, reagir em postagem, buscar mensagens, estatísticas, diretório |
+| **Status** | Postar, apagar, reagir, marcar visto, mencionar, status de grupo e apagar status de grupo |
+| **Chamadas (VoIP)** | Ligar, chamada de grupo, tocar áudio/vídeo na call, fila de músicas, aceitar, recusar, encerrar, mudo, mão levantada, reação, gravação |
+| **Perfil e privacidade** | Nome, recado, foto, bloquear/desbloquear, lista de bloqueados, configurações de privacidade, etiquetas (labels) |
+| **Comandos** | Motor de comandos embutido: prefixo, aliases, cooldown, permissões, menu automático |
+| **Utilidades** | Baixar mídia recebida, miniatura, onda do áudio, view-once, LID ↔ número, verificar se número tem WhatsApp, protocolo `WAProto` completo |
 
 ## Instalação
 
-Requer **Node.js ≥ 18**. A instalação é pelo GitHub:
+Requer **Node.js 18 ou mais novo**. A instalação é pelo GitHub:
 
 ```bash
 npm install github:nachtzinho/pandora-baileys
 ```
 
-> O escopo `@pandora` no npm exige uma organização no npm; enquanto ela não existe, a instalação oficial é pelo GitHub, como acima. O nome do pacote continua `@pandora/baileys`, então o import não muda.
+O pacote é **ESM**, então use `import` (não `require`) e coloque `"type": "module"` no seu `package.json`:
 
-O pacote é **ESM** (`"type": "module"`). Use `import`, não `require`:
+```json
+{
+  "type": "module"
+}
+```
 
 ```js
 import makeWASocket from '@pandora/baileys'
 ```
 
-## Início rápido
+> Para tocar música em chamada e converter figurinha com áudio, instale também o **ffmpeg** no sistema. Sem ele, o resto da biblioteca funciona normalmente.
 
-### Conectar com QR code
+## Exemplo completo: um bot funcionando
+
+Crie um arquivo `bot.js` com o código abaixo, rode `node bot.js`, escaneie o QR code e mande `!ping` para o número conectado. É isso: bot no ar.
 
 ```js
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@pandora/baileys'
 
 async function conectar() {
+    // A sessão fica salva nesta pasta. Nunca compartilhe ela:
+    // quem tem a pasta, tem a conta logada.
     const { state, saveCreds } = await useMultiFileAuthState('auth_pandora')
 
     const sock = makeWASocket({
         auth: state,
-        printQRInTerminal: true, // mostra o QR no terminal
+        printQRInTerminal: true, // mostra o QR code no terminal
     })
 
-    sock.ev.on('creds.update', saveCreds) // salva a sessão a cada mudança
+    // Salva a sessão sempre que ela mudar
+    sock.ev.on('creds.update', saveCreds)
 
+    // Avisa quando conecta e reconecta se a conexão cair
     sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
         if (connection === 'open') {
             console.log('🔮 Pandora conectada!')
@@ -95,22 +109,44 @@ async function conectar() {
         if (connection === 'close') {
             const codigo = lastDisconnect?.error?.output?.statusCode
             const deslogado = codigo === DisconnectReason.loggedOut
-            console.log('Conexão fechada:', codigo, deslogado ? '(deslogado)' : '(reconectando…)')
-            if (!deslogado) conectar() // reconecta, exceto se foi logout
+            console.log('Conexão fechada:', codigo)
+            if (!deslogado) conectar() // reconecta, menos se foi logout
         }
     })
 
+    // Responde comandos
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (type !== 'notify') return
+        if (type !== 'notify') return // 'notify' = mensagem ao vivo
         const msg = messages[0]
         if (!msg.message || msg.key.fromMe) return
 
-        const texto = msg.message.conversation
+        const texto = (msg.message.conversation
             || msg.message.extendedTextMessage?.text
-            || ''
+            || '').trim().toLowerCase()
+
+        const jid = msg.key.remoteJid // endereço da conversa
 
         if (texto === '!ping') {
-            await sock.sendMessage(msg.key.remoteJid, { text: '🏓 Pong!' }, { quoted: msg })
+            await sock.sendMessage(jid, { text: '🏓 Pong!' }, { quoted: msg })
+        }
+
+        if (texto === '!menu') {
+            await sock.sendMessage(jid, {
+                text: '🔮 *Menu da Pandora*\n\n!ping — testar\n!foto — receber uma foto\n!enquete — votar',
+            })
+        }
+
+        if (texto === '!foto') {
+            await sock.sendMessage(jid, {
+                image: { url: 'https://exemplo.com/foto.jpg' },
+                caption: 'Aqui está 📸',
+            })
+        }
+
+        if (texto === '!enquete') {
+            await sock.sendMessage(jid, {
+                poll: { name: 'Qual o melhor?', values: ['Pandora', 'Outros'], selectableOptionsCount: 1 },
+            })
         }
     })
 
@@ -120,11 +156,11 @@ async function conectar() {
 conectar()
 ```
 
-Na primeira vez, escaneie o QR em **WhatsApp → Aparelhos conectados → Conectar um aparelho**. A sessão fica salva na pasta `auth_pandora` — **nunca compartilhe essa pasta**, ela é a sua conta logada.
+Na primeira vez, escaneie o QR em **WhatsApp → Aparelhos conectados → Conectar um aparelho**. Nas próximas, a sessão salva conecta direto, sem QR.
 
 ### Conectar com código de pareamento
 
-Sem QR: peça um código de 8 caracteres e digite no celular em **Aparelhos conectados → Conectar com número de telefone**.
+Sem QR: a biblioteca gera um código de 8 caracteres e você digita no celular em **Aparelhos conectados → Conectar com número de telefone**.
 
 ```js
 import makeWASocket, { useMultiFileAuthState } from '@pandora/baileys'
@@ -135,47 +171,74 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 
 if (!sock.authState.creds.registered) {
-    const numero = '5511999999999' // DDI + DDD + número, só dígitos
-    const codigo = await sock.requestPairingCode(numero)
+    const numeroDoBot = '5511999999999' // DDI + DDD + número, só dígitos
+    const codigo = await sock.requestPairingCode(numeroDoBot)
     console.log('Código de pareamento:', codigo)
 }
 ```
 
 > O número é o **do bot** (o que vai ficar conectado), com código do país e sem `+`, espaços ou traços.
 
+## Endereços (JIDs)
+
+Toda conversa tem um endereço chamado **JID**. É ele que você passa para enviar mensagem:
+
+| Tipo | Formato | Exemplo |
+|---|---|---|
+| Privado | `numero@s.whatsapp.net` | `5511999999999@s.whatsapp.net` |
+| Grupo | `id@g.us` | `120363000000000000@g.us` |
+| Canal | `id@newsletter` | `120363000000000000@newsletter` |
+| Status | `status@broadcast` | — |
+| LID (número oculto) | `id@lid` | aparece em grupos novos; a biblioteca resolve para o número quando possível |
+
+Nas mensagens recebidas, o JID da conversa vem em `msg.key.remoteJid` e o de quem enviou no grupo em `msg.key.participant`.
+
 ## Enviar mensagens
 
-Tudo passa por `sock.sendMessage(jid, conteudo, opcoes)`. O `jid` é o endereço da conversa: `5511999999999@s.whatsapp.net` (privado), `120363000000000000@g.us` (grupo) ou `status@broadcast` (status).
+Tudo passa por `sock.sendMessage(jid, conteudo, opcoes)`. A opção `{ quoted: msg }` faz a resposta citar a mensagem original.
 
-### Texto e mídia
+### Texto, mídia e mais
 
 ```js
-// Texto (com menções)
-await sock.sendMessage(jid, { text: 'Olá, @5511999999999!', mentions: ['5511999999999@s.whatsapp.net'] })
+import fs from 'node:fs'
 
-// Imagem, vídeo, documento (Buffer, caminho ou { url })
+// Texto com menção
+await sock.sendMessage(jid, {
+    text: 'Olá, @5511999999999!',
+    mentions: ['5511999999999@s.whatsapp.net'],
+})
+
+// Imagem, vídeo e documento — por link, Buffer ou arquivo
 await sock.sendMessage(jid, { image: { url: 'https://exemplo.com/foto.jpg' }, caption: 'Legenda' })
 await sock.sendMessage(jid, { video: fs.readFileSync('video.mp4'), caption: 'Vídeo' })
-await sock.sendMessage(jid, { document: { url: 'https://exemplo.com/doc.pdf' }, mimetype: 'application/pdf', fileName: 'doc.pdf' })
+await sock.sendMessage(jid, {
+    document: { url: 'https://exemplo.com/doc.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'doc.pdf',
+})
 
-// Áudio comum e áudio de voz (PTT)
+// Áudio comum e áudio de voz (PTT, o que mostra a onda)
 await sock.sendMessage(jid, { audio: { url: 'https://exemplo.com/musica.mp3' }, mimetype: 'audio/mpeg' })
 await sock.sendMessage(jid, { audio: fs.readFileSync('voz.ogg'), mimetype: 'audio/ogg; codecs=opus', ptt: true })
 
-// Figurinha, localização, contato e reação
+// Figurinha, localização e reação
 await sock.sendMessage(jid, { sticker: fs.readFileSync('figu.webp') })
 await sock.sendMessage(jid, { location: { degreesLatitude: -22.9068, degreesLongitude: -43.1729, name: 'Rio de Janeiro' } })
 await sock.sendMessage(jid, { react: { text: '💜', key: msg.key } })
 
 // Enquete
 await sock.sendMessage(jid, { poll: { name: 'Qual o melhor?', values: ['Pandora', 'Outros'], selectableOptionsCount: 1 } })
+
+// Apagar uma mensagem sua e editar uma já enviada
+await sock.sendMessage(jid, { delete: msg.key })
+await sock.sendMessage(jid, { text: 'Texto corrigido', edit: msg.key })
 ```
 
-Atalhos equivalentes também existem: `sock.sendText(jid, texto)`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `sendLocation`, `sendReaction` e `sendPoll(jid, nome, opcoes)`.
+Também existem atalhos equivalentes: `sock.sendText(jid, texto)`, `sendImage`, `sendVideo`, `sendAudio`, `sendDocument`, `sendSticker`, `sendLocation`, `sendContact`, `sendReaction`, `sendForward` e `sendPoll(jid, nome, opcoes)`.
 
 ### Botões
 
-Com o builder `Button` (native-flow, o formato atual do WhatsApp):
+Com o builder `Button`, você monta a mensagem botão por botão:
 
 ```js
 import { Button } from '@pandora/baileys'
@@ -184,18 +247,20 @@ await new Button(sock)
     .setTitle('🔮 Pandora')
     .setBody('Escolha uma opção:')
     .setFooter('pandora-baileys')
-    .reply('📋 Menu', 'menu')
-    .url('🌐 Site', 'https://github.com/nachtzinho/pandora-baileys')
-    .copy('📋 Copiar Pix', 'chave-pix-aqui')
-    .call('📞 Ligar', '+5511999999999')
+    .reply('📋 Menu', 'menu')                                    // resposta rápida
+    .url('🌐 Site', 'https://github.com/nachtzinho/pandora-baileys') // abre link
+    .copy('📋 Copiar Pix', 'chave-pix-aqui')                     // copia o código
+    .call('📞 Ligar', '+5511999999999')                          // liga para o número
     .send(jid)
 ```
 
-Outros tipos de botão do builder: `select` (lista), `catalog`, `flow`, `openWebview`, `remind`, `address`, `sendLocation`, `reviewAndPay`, `orderDetails`… E dá para mandar direto pelo `sendMessage` com `interactiveButtons`/`nativeFlow`, `templateButtons` ou `buttons` (legado).
+Outros botões do builder: `select` (lista), `catalog`, `flow`, `openWebview`, `remind`, `address`, `sendLocation`, `reviewAndPay`, `orderDetails` e mais. Também dá para enviar direto pelo `sendMessage` com `interactiveButtons`, `templateButtons` ou `buttons`.
 
-> Nem todo cliente renderiza botão (WhatsApp modificado, por exemplo, pode não mostrar). Para bot público, ofereça sempre um caminho por texto também.
+> Nem todo WhatsApp mostra botão (versões modificadas podem não renderizar). Para bot público, ofereça sempre um caminho por texto também, como `!menu`.
 
-### Lista (single-select)
+### Lista de opções (menu)
+
+A lista é o formato clássico de menu de bot: um botão abre as categorias e a pessoa toca na opção.
 
 ```js
 await sock.sendMessage(jid, {
@@ -216,9 +281,11 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Quando a pessoa toca numa opção, chega uma mensagem com o `rowId` escolhido — é só tratar no `messages.upsert` como qualquer comando.
+
 ### Figurinha com áudio (uma mensagem só)
 
-O sound sticker nativo: figurinha e som **na mesma mensagem**, não dois envios separados. Requer `ffmpeg` no sistema para converter.
+A figurinha e o som vão **na mesma mensagem**, do jeito que o WhatsApp mostra figurinha com som. Requer `ffmpeg` no sistema para converter.
 
 ```js
 // Vídeo curto vira figurinha animada com o som dele
@@ -226,13 +293,13 @@ await sock.sendMessage(jid, {
     stickerAudio: { video: fs.readFileSync('video.mp4'), packname: 'Pandora', author: 'nacht' },
 })
 
-// Imagem/figurinha + áudio separado
+// Imagem ou figurinha + um áudio separado
 await sock.sendMessage(jid, {
     stickerAudio: { image: fs.readFileSync('foto.png'), audio: fs.readFileSync('som.mp3') },
 })
 ```
 
-Também dá para chamar a função direto: `import { sendStickerAudio } from '@pandora/baileys'` e `sendStickerAudio(sock, jid, { video, packname, author })`.
+Também dá para chamar a função direto: `import { sendStickerAudio } from '@pandora/baileys'`.
 
 ### Baixar mídia recebida
 
@@ -243,36 +310,79 @@ const buffer = await downloadMediaMessage(msg, 'buffer', {})
 fs.writeFileSync('baixado.jpg', buffer)
 ```
 
+### Builders prontos
+
+Além de `Button`, a biblioteca exporta builders fluentes para os formatos mais complexos: `Interactive`, `Carousel`, `Album`, `Poll`, `Payment`, `Order`, `Event`, `StickerPack`, `VerticalAlbum`, `GridImage`, `VideoGrid` e `A2UI` (respostas ricas estilo IA, com tabelas, código e cartões).
+
+```js
+import { Poll } from '@pandora/baileys'
+
+await new Poll(sock)
+    .name('Qual o melhor?')
+    .options(['Pandora', 'Outros'])
+    .send(jid)
+```
+
+## Motor de comandos
+
+Se o seu bot tem muitos comandos, a biblioteca já traz um motor pronto: prefixo, aliases, cooldown por usuário, permissões (dono/admin/grupo) e menu gerado sozinho. Você registra os comandos e ele escuta as mensagens por você.
+
+```js
+sock.cmd('ping', {
+    aliases: ['p'],
+    description: 'Testa se o bot está vivo',
+    handler: async (ctx) => {
+        await ctx.reply('🏓 Pong!')
+    },
+})
+
+sock.cmd('ban', {
+    description: 'Remove um membro do grupo',
+    groupOnly: true,
+    adminOnly: true,
+    cooldown: '5s',
+    handler: async (ctx) => {
+        // ctx.args, ctx.sender, ctx.jid, ctx.msg…
+    },
+})
+```
+
+Também dá para registrar vários de uma vez com `sock.commands({ ... })`, padrões com `sock.match(regex, spec)` e carregar comandos de uma pasta com `sock.loadPlugins(pasta)`.
+
 ## Eventos
 
 Tudo chega por `sock.ev.on(evento, handler)`:
 
 | Evento | Quando dispara |
 |---|---|
-| `connection.update` | QR novo, conectando, aberto, fechado (com motivo) |
-| `creds.update` | Credenciais mudaram — ligue no `saveCreds` |
-| `messages.upsert` | Mensagens novas (`type: 'notify'` = ao vivo, `'append'` = histórico) |
-| `messages.update` | Edição, status de entrega/leitura, etc. |
+| `connection.update` | QR novo, conectando, aberto, fechado (com o motivo) |
+| `creds.update` | A sessão mudou — ligue no `saveCreds` |
+| `messages.upsert` | Mensagens novas (`notify` = ao vivo, `append` = histórico) |
+| `messages.update` | Edição, entregue, lida |
 | `messages.delete` | Mensagem apagada |
-| `messages.reaction` | Reação adicionada/removida |
-| `message-receipt.update` | Recibos (tick azul) |
-| `presence.update` | Online/digitando/gravando de alguém |
-| `chats.upsert` / `chats.update` / `chats.delete` | Conversas criadas/alteradas/apagadas |
+| `messages.reaction` | Reação colocada ou tirada |
+| `message-receipt.update` | Recibos de leitura (tick azul) |
+| `presence.update` | Alguém ficou online, digitando ou gravando |
+| `chats.upsert` / `chats.update` / `chats.delete` | Conversas criadas, alteradas ou apagadas |
 | `contacts.upsert` / `contacts.update` | Contatos |
 | `groups.upsert` / `groups.update` | Grupos |
-| `group-participants.update` | Entrou/saiu/promoveu/rebaixou no grupo |
+| `group-participants.update` | Entrou, saiu, virou admin ou perdeu admin |
 | `group.join-request` | Pedido para entrar no grupo |
 | `call` | Chamada recebida |
 | `messaging-history.set` | Sincronização de histórico |
-| `lid-mapping.update` | Mapeamento LID ↔ número de telefone |
-| `newsletter.reaction` / `newsletter.view` | Reações/visualizações em canal |
-| `blocklist.update` | Lista de bloqueados mudou |
+| `lid-mapping.update` | Mapeamento entre LID e número de telefone |
+| `newsletter.reaction` / `newsletter.view` | Reações e visualizações em canal |
+| `blocklist.update` | A lista de bloqueados mudou |
 
 ```js
-sock.ev.on('group-participants.update', ({ id, participants, action }) => {
-    console.log(action, participants, 'em', id) // action: add | remove | promote | demote
+// Dar boas-vindas a quem entra no grupo
+sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
+    if (action === 'add') {
+        await sock.sendMessage(id, { text: '👋 Bem-vindo(a) ao grupo!' })
+    }
 })
 
+// Recusar chamada recebida automaticamente
 sock.ev.on('call', async (chamadas) => {
     for (const chamada of chamadas) {
         if (chamada.status === 'offer') await sock.rejectCall(chamada.id, chamada.from)
@@ -285,11 +395,11 @@ sock.ev.on('call', async (chamadas) => {
 ```js
 // Grupos
 const grupo = await sock.groupCreate('Meu grupo', ['5511999999999@s.whatsapp.net'])
-const meta = await sock.groupMetadata(grupo.id)
+const meta = await sock.groupMetadata(grupo.id) // nome, participantes, admins…
 await sock.groupParticipantsUpdate(grupo.id, ['5511888888888@s.whatsapp.net'], 'add') // add | remove | promote | demote
 await sock.groupUpdateSubject(grupo.id, 'Novo nome')
 await sock.groupUpdateDescription(grupo.id, 'Nova descrição')
-const convite = await sock.groupInviteCode(grupo.id)
+const convite = await sock.groupInviteCode(grupo.id) // código do link de convite
 await sock.groupAcceptInvite(convite)
 await sock.groupSettingUpdate(grupo.id, 'announcement') // só admins falam
 await sock.groupLeave(grupo.id)
@@ -298,35 +408,100 @@ await sock.groupLeave(grupo.id)
 const comunidade = await sock.communityCreate('Minha comunidade', 'Descrição')
 await sock.communityLinkGroup(grupo.id, comunidade.id)
 
-// Canais (newsletter) — seguir é SEMPRE manual, chamado por você
+// Canais — seguir é SEMPRE manual, chamado pelo seu código
 const canal = await sock.newsletterCreate('Meu canal', 'Descrição do canal')
 await sock.newsletterFollow('120363000000000000@newsletter')
 const info = await sock.newsletterMetadata('jid', '120363000000000000@newsletter')
+await sock.newsletterReactMessage('120363000000000000@newsletter', 'id-da-postagem', '💜')
 await sock.newsletterUnfollow('120363000000000000@newsletter')
 ```
+
+## Status
+
+```js
+// Postar status para uma lista de contatos (a audiência)
+const audiencia = ['5511999999999@s.whatsapp.net', '5511888888888@s.whatsapp.net']
+
+const postado = await sock.sendStatus(
+    { image: fs.readFileSync('foto.jpg'), caption: 'Boa noite 🌙' },
+    { statusJidList: audiencia },
+)
+
+// Apagar o status que você postou
+await sock.sendMessage('status@broadcast', { delete: postado.key })
+
+// Reagir e marcar como visto o status de alguém
+await sock.reactStatus(msg.key, '💜')
+await sock.markStatusSeen(msg.key)
+
+// Status de grupo: aparece para os membros daquele grupo
+const statusGrupo = await sock.sendGroupStatus(grupoJid, { text: 'Aviso importante 📢' })
+await sock.deleteGroupStatus(grupoJid, statusGrupo.key)
+```
+
+A audiência aceita JIDs de número (`@s.whatsapp.net`) e de LID (`@lid`) misturados; a biblioteca deduplica e resolve o que der.
+
+## Chamadas (VoIP)
+
+As chamadas ficam num export separado, `@pandora/baileys/voip`. Dá para ligar para uma pessoa, abrir chamada de grupo (quem quiser entra e escuta), tocar música na call, aceitar chamada recebida e gravar. Requer `ffmpeg`/`ffprobe` no sistema para tocar mídia.
+
+```js
+import Voip from '@pandora/baileys/voip'
+
+const voip = new Voip(sock, { voipLogLevel: 'error' }) // log limpo, sem spam de diagnóstico
+
+// Ligar para uma pessoa tocando uma música
+const call = await voip.call('5511999999999', 'musica.mp3')
+call.on('connected', () => console.log('Atendeu!'))
+call.on('ended', (motivo) => console.log('Call acabou:', motivo))
+call.on('error', (erro) => console.log('Erro na call:', erro.message))
+
+// Chamada de grupo: nasce no grupo, quem quiser entra e escuta
+const meta = await sock.groupMetadata(grupoJid)
+const participantes = meta.participants.map(p => p.id)
+const callGrupo = await voip.callGroup(grupoJid, participantes, 'musica.mp3')
+
+// Fila de músicas, silêncio, vídeo e loop
+await voip.call('5511999999999', ['musica1.mp3', 'musica2.mp3'])
+await voip.call('5511999999999', 'silence')          // só liga, sem tocar nada
+await voip.call('5511999999999', 'video.mp4', '480p') // chamada de vídeo
+
+// Controles durante a call
+call.mute(true)        // mudo
+call.react('💜')       // reagir na call
+call.raiseHand(true)   // levantar a mão
+await call.hangup()    // encerrar
+```
+
+Outros métodos: `voip.callMany(alvos, midia)` (várias ligações individuais), `voip.accept(callId, midia)`, `voip.reject(callId)`, `voip.onIncoming(handler)`, `voip.loadAudio(callId, fonte)` (trocar a música no meio), gravação com `voip.startRecording(callId)` / `voip.stopRecording(callId)` e um controlador pronto com `voip.createController()`.
+
+> Toda call já nasce com um listener de erro interno: se algo falhar (por exemplo, ninguém atender até o tempo limite), a call encerra sozinha sem derrubar o seu bot. Mesmo assim, escute o evento `error` para saber o que aconteceu.
 
 ## Presença, leitura e perfil
 
 ```js
-await sock.sendPresenceUpdate('composing', jid)  // digitando… (available | unavailable | composing | recording | paused)
-await sock.readMessages([msg.key])               // marca como lida (tick azul)
+await sock.sendPresenceUpdate('composing', jid) // digitando… (available | unavailable | composing | recording | paused)
+await sock.readMessages([msg.key])              // marca como lida (tick azul)
 const foto = await sock.profilePictureUrl(jid, 'image')
 const [resultado] = await sock.onWhatsApp('5511999999999') // { exists, jid }
 await sock.updateProfileName('Pandora')
-await sock.updateBlockStatus(jid, 'block')       // block | unblock
+await sock.updateProfileStatus('Bot online 🔮')
+await sock.updateBlockStatus(jid, 'block')      // block | unblock
 ```
 
-## Autenticação e armazenamento
+## Onde guardar a sessão
 
-| Função | Onde guarda a sessão |
+| Função | Onde guarda |
 |---|---|
-| `useMultiFileAuthState(pasta)` | Uma pasta com vários JSON (recomendado para bot) |
+| `useMultiFileAuthState(pasta)` | Uma pasta com vários arquivos JSON (recomendado para bot) |
 | `useSingleFileAuthState(arquivo)` | Um único arquivo JSON |
-| `useSqliteAuthState(opcoes)` | SQLite |
+| `useSqliteAuthState(opcoes)` | Banco SQLite |
 | `useMongoDBAuthState(opcoes)` | MongoDB |
-| `useKeyvAuthState(opcoes)` | Qualquer store Keyv |
+| `useKeyvAuthState(opcoes)` | Qualquer armazenamento Keyv (Redis, etc.) |
 
-Todas retornam `{ state, saveCreds }`. Passe `state` em `auth` e ligue `sock.ev.on('creds.update', saveCreds)`. Para guardar mensagens e responder retry corretamente, forneça também um `getMessage` na config e um store próprio (a lib não impõe banco nenhum).
+Todas retornam `{ state, saveCreds }`: passe `state` em `auth` e ligue `sock.ev.on('creds.update', saveCreds)`.
+
+> A pasta/arquivo de sessão **é a conta logada**. Nunca envie para ninguém, nunca suba para o GitHub e faça backup se o número for importante. Se a sessão vazar, desconecte o aparelho no celular na hora.
 
 ## Configuração
 
@@ -334,62 +509,68 @@ Todas retornam `{ state, saveCreds }`. Passe `state` em `auth` e ligue `sock.ev.
 
 | Opção | Padrão | Para quê |
 |---|---|---|
-| `auth` | — | Estado de autenticação (obrigatório na prática) |
-| `printQRInTerminal` | `false` | Imprime o QR no terminal |
-| `browser` | `Browsers.macOS('Chrome')` | Identidade do aparelho conectado |
+| `auth` | — | Sessão (obrigatório na prática) |
+| `printQRInTerminal` | `false` | Mostra o QR code no terminal |
+| `browser` | Chrome no macOS | Identidade do aparelho conectado que aparece no celular |
 | `markOnlineOnConnect` | `true` | Ficar online ao conectar |
-| `syncFullHistory` | `true` | Sincronizar histórico completo |
-| `fetchLiveWaWebVersion` | `false` | Buscar versão do WA Web ao vivo (chamada externa) |
-| `performanceMode` | `'balanced'` | `'high'`, `'low-memory'` ou `'nano'` para muitas sessões |
-| `autoStatus` | `false` | Ver/reagir status automaticamente (opt-in, desligado) |
-| `getMessage` | — | Buscar mensagem por chave (retry de mídia) |
-| `cachedGroupMetadata` | — | Cache de metadata de grupo seu |
+| `syncFullHistory` | `true` | Sincronizar o histórico de conversas |
+| `fetchLiveWaWebVersion` | `false` | Buscar a versão do WhatsApp Web ao vivo (chamada externa; desligado por padrão) |
+| `performanceMode` | `'balanced'` | `'high'`, `'low-memory'` ou `'nano'` para rodar muitas sessões com pouca memória |
+| `autoStatus` | `false` | Ver/reagir status automaticamente (só se você ligar) |
+| `cacheViewOnce` | ligado | Guardar a chave de mensagens de visualização única para conseguir abrir depois |
+| `getMessage` | — | Buscar uma mensagem pela chave (usado em retry de mídia) |
+| `cachedGroupMetadata` | — | Seu cache de informações de grupo, para acelerar envios |
 | `logger` | interno | Logger compatível com pino |
-| `version` | embutida | Versão do WA Web anunciada |
+| `version` | embutida | Versão do WhatsApp Web anunciada na conexão |
 
 ## Reconexão
 
-A lib **não** reconecta sozinha: quem decide é o seu código, olhando o motivo do fechamento. Regra prática:
+A biblioteca **não** reconecta sozinha: quem decide é o seu código, olhando o motivo do fechamento em `connection.update`. Regra prática:
 
-- `DisconnectReason.loggedOut` (401) — sessão morreu; apague a pasta de auth e pareie de novo. **Não** reconecte em loop.
-- `connectionReplaced` (440) — outra sessão assumiu; pare.
-- `restartRequired` (515) — normal logo após parear; reconecte na hora.
-- `connectionClosed` (428), `connectionLost`/`timedOut` (408), `unavailableService` (503) — queda de rede; reconecte com espera crescente (backoff).
+- `DisconnectReason.loggedOut` (401) — a sessão morreu. Apague a pasta de autenticação e pareie de novo. **Não** reconecte em loop.
+- `connectionReplaced` (440) — outra sessão assumiu o número. Pare.
+- `restartRequired` (515) — normal logo depois de parear. Reconecte na hora.
+- `connectionClosed` (428), `connectionLost`/`timedOut` (408), `unavailableService` (503) — queda de rede. Reconecte esperando um pouco mais a cada tentativa.
 - `forbidden` (403) — espere bastante antes de tentar de novo.
 
-O exemplo do [Início rápido](#in%C3%ADcio-r%C3%A1pido) já faz o básico disso.
+O [exemplo completo](#exemplo-completo-um-bot-funcionando) já faz o básico disso.
 
-## Segurança e limpeza
+## Segurança e comportamento
 
-Forks de Baileys viraram vetor de abuso: várias seguem os canais do autor usando a sessão de quem instala, reagem em postagens, injetam link de doação nas mensagens ou sobem sua mídia para servidor de terceiro. As duas bases desta lib foram auditadas estaticamente, arquivo por arquivo, e o resultado foi:
+- **Nada automático escondido:** a biblioteca não segue canais, não reage em postagens, não mostra banner, não injeta link de doação nas suas mensagens e não envia sua mídia para servidor de terceiro. Seguir canal (`newsletterFollow`) só acontece se o **seu código** chamar.
+- **Sem chamada externa automática:** por padrão ela só conversa com o WhatsApp. A busca de versão ao vivo (`fetchLiveWaWebVersion`) vem desligada.
+- **Sem scripts de instalação:** instalar o pacote não executa código nenhum na sua máquina.
+- **Teste num número secundário** antes de colocar no número principal, e confira os canais seguidos e aparelhos conectados depois de parear.
 
-**Na `@zervonexx/baileys@6.0.2`:** auto-follow confirmado — JIDs de 2 canais do autor hardcoded, ligado por padrão, seguindo ao conectar e repetindo a cada 30s (ainda desmutando notificações), banner no import, upload de mídia para Catbox/Pomf e reações em massa fake. **Nada disso foi incorporado**: código, JIDs e comportamento apagados. `newsletterFollow` existe só como API manual, chamada por você.
+## Problemas comuns
 
-**Na `@dnuzi/baileys@0.2.3`:** limpa de follow/react/doação, mas com anti-tamper de crédito ofuscado que bloqueava o socket se o crédito fosse removido ou o pacote renomeado, banner incondicional, marcadores do autor e script de `preinstall`. **Tudo removido.**
+**O QR code não aparece** — passe `printQRInTerminal: true` na configuração, ou escute o evento `connection.update` e use o campo `qr` que ele entrega.
 
-**Na @pandora/baileys:** grep final de auto-follow, JIDs de autor, anti-tamper, doação, install scripts e `eval`/`new Function` = **zero**. Sem banner, sem phone-home, sem upload a terceiros, sem reação automática. Os extras da zervonexx que exigiam 41 dependências e upload externo não foram portados — estão documentados aqui em vez de fingidos.
+**Conectou e caiu logo em seguida com código 515** — é o `restartRequired`, normal após parear. Reconecte (o exemplo completo já faz isso).
 
-Mesmo assim: teste primeiro num **número secundário**, confira os **canais seguidos** depois de parear e nunca compartilhe a pasta de autenticação.
+**Código 401 toda vez** — a sessão foi deslogada. Apague a pasta de autenticação e pareie de novo.
+
+**Botão não aparece para algumas pessoas** — alguns WhatsApps (principalmente modificados) não renderizam botão. Mantenha os comandos por texto funcionando junto.
+
+**Figurinha com áudio ou música na call falha** — instale o `ffmpeg` (e o `ffprobe`, que vem junto) no sistema e tente de novo.
+
+**Mensagem no grupo vem com `@lid` em vez do número** — é o identificador oculto do WhatsApp. Use `msg.key.participantAlt`, os participantes de `groupMetadata` ou escute `lid-mapping.update` para resolver o número real. Nunca trate o LID como se fosse telefone.
 
 ## Estrutura do pacote
 
 ```
 src/
-  index.js            → makeWASocket + 456 exports
-  defaults.js         → configuração padrão
-  socket/             → conexão, envio, chats, grupos/canais, comunidades
-  foundation/         → builders, AI-rich, command engine, logger, performance
-  utils/              → auth, mídia, figurinha com áudio, view-once, status…
-  voip/               → chamadas (export @pandora/baileys/voip)
-WAProto/              → protocolo do WhatsApp (protobuf)
+  index.js       → makeWASocket + 459 exports
+  defaults.js    → configuração padrão
+  socket/        → conexão, envio, conversas, grupos, canais, comunidades
+  foundation/    → builders, respostas ricas, motor de comandos, performance
+  utils/         → sessão, mídia, figurinha com áudio, status, view-once
+  voip/          → chamadas (export @pandora/baileys/voip)
+WAProto/         → protocolo do WhatsApp
 ```
 
-## Origens e licença
+## Licença
 
-Licença **MIT** — veja [LICENSE](LICENSE) e [NOTICE.md](NOTICE.md).
-
-- Base: [`@dnuzi/baileys@0.2.3`](https://www.npmjs.com/package/@dnuzi/baileys) (MIT, © DanuZz), limpa como descrito acima.
-- Referência auditada: [`@zervonexx/baileys@6.0.2`](https://www.npmjs.com/package/@zervonexx/baileys) (MIT, © zervonex) — partes abusivas não incorporadas.
-- Baileys original: [WhiskeySockets/adiwajshing](https://github.com/WhiskeySockets/Baileys) (MIT).
+MIT — veja [LICENSE](LICENSE).
 
 Feita para a **Pandora**, o bot do nacht. 🔮
