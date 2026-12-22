@@ -464,7 +464,7 @@ export class WaManualRelay extends EventEmitter {
       : [this.audioSsrc, 0, 0, this.videoSsrc || 0, 0, 0, 0, 0, 0];
     streamSsrcs[0] = this.audioSsrc;
     if (this.videoSsrc) streamSsrcs[3] = this.videoSsrc;
-    for (const sub of (this.subscriptionSsrcs.length ? this.subscriptionSsrcs : (this.subscriptionSsrc ? [this.subscriptionSsrc] : []))) if (!streamSsrcs.includes(sub)) streamSsrcs.push(sub);
+    // Allocate descriptors declaram SO os streams proprios (zapo/rust); peer vai no binding sender-subscription.
     const descriptors = createWasmStreamDescriptors(streamSsrcs);
     const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
