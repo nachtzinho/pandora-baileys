@@ -93,6 +93,8 @@ export class WaCallMediaSession {
     groupHeartbeatTimer = null;
     mediaStartTimer = null;
     lastRekeyTx = null;
+    groupRelayLatencySentTo = new Set();
+    groupKeyDeliveredTo = new Set();
     constructor(options) {
         this.deps = options.deps;
         this.logger = options.logger;
@@ -554,6 +556,23 @@ export class WaCallMediaSession {
         this.groupHeartbeatTimer = setInterval(send, 10_000);
         this.groupHeartbeatTimer.unref?.();
     }
+    async sendGroupRelayLatency(targets) {
+        if (!this.info.groupJid || !this.info.relayData?.endpoints?.length) return;
+        const meId = this.deps.authClient.getCurrentCredentials()?.meJid ?? '';
+        const destinations = this.info.relayData.participantJids || [];
+        const relays = this.info.relayData.endpoints.filter((e) => e.relayName).map((e) => ({ relayName: e.relayName, latency: e.c2rRtt || 0, addressBytes: e.addressBytes }));
+        if (!relays.length) return;
+        for (const target of [...new Set((targets || []).filter(Boolean))]) {
+            const key = toUserJid(target);
+            if (this.groupRelayLatencySentTo.has(key)) continue;
+            this.groupRelayLatencySentTo.add(key);
+            try {
+                await this.deps.lowLevelCoordinator.sendNode(buildRelayLatencyStanza(target, this.info.callId, this.info.callCreator, relays, destinations, meId));
+                await this.deps.lowLevelCoordinator.sendNode(buildTransportStanza(toUserJid(target), this.info.callId, this.info.callCreator, meId));
+                this.logger.media('group relaylatency+transport sent', { callId: this.info.callId });
+            } catch (err) { this.groupRelayLatencySentTo.delete(key); this.logger.warn('group relaylatency failed', { message: toError(err).message }); }
+        }
+    }
     async handleGroupInfo(groupInfo) {
         if (!groupInfo) return;
         const users = [...getNodeChildrenByTag(groupInfo, 'user'), ...getNodeChildrenByTag(groupInfo, 'participant')];
@@ -569,22 +588,31 @@ export class WaCallMediaSession {
         if (others.length) {
             if (!this.acceptedByJid) this.acceptedByJid = others[0].devices[0] || others[0].jid;
             this.delegate.emitState?.(this.info);
+            this.sendGroupRelayLatency(others.flatMap((u) => u.devices.length ? u.devices : [u.jid])).catch(() => {});
             if (this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300);
         }
         const rekey = groupInfo.attrs?.rekey;
-        const tx = Number(groupInfo.attrs?.['transaction-id']);
-        if (rekey && rekey !== '0' && Number.isFinite(tx) && tx !== this.lastRekeyTx
-            && connected.some((u) => toUserJid(u.jid) === selfBase) && others.length) {
+        const txAttr = Number(groupInfo.attrs?.['transaction-id']);
+        const needRekey = others.length && ((rekey && rekey !== '0') || !this.groupKeyDeliveredTo?.size || others.some((u) => !this.groupKeyDeliveredTo.has(toUserJid(u.jid))));
+        if (needRekey) {
+            const tx = Number.isFinite(txAttr) && txAttr !== this.lastRekeyTx ? txAttr : (this.lastRekeyTx || 0) + 1;
             const devices = [...new Set(others.flatMap((u) => u.devices.length ? u.devices : (this.info.relayData?.participantJids || []).filter((j) => toUserJid(j) === toUserJid(u.jid))))];
-            if (!devices.length) { this.logger.warn('group rekey skipped: no device jid for connected participants'); return; }
-            this.lastRekeyTx = tx;
-            const callKey = generateCallKey();
-            this.info.encryptionKey = callKey;
-            for (const device of devices) {
-                try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); }
-                catch (err) { this.logger.warn('group rekey send failed', { message: toError(err).message }); }
+            if (!devices.length) { this.logger.warn('group rekey skipped: no device jid for connected participants'); }
+            else {
+                const callKey = generateCallKey();
+                let sent = 0;
+                for (const device of devices) {
+                    try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); sent++; }
+                    catch (err) { this.logger.warn('group rekey send failed', { message: toError(err).message }); }
+                }
+                if (sent === devices.length) {
+                    this.lastRekeyTx = tx;
+                    this.info.encryptionKey = callKey;
+                    this.groupKeyDeliveredTo = new Set(others.map((u) => toUserJid(u.jid)));
+                    this.initSrtpKeys?.();
+                    this.logger.media('group enc_rekey sent', { callId: this.info.callId, devices: sent, tx });
+                } else this.logger.warn('group rekey incomplete, key not rotated', { sent, total: devices.length });
             }
-            this.initSrtpKeys?.();
         }
     }
     async handleCallGroupUpdate(node) {
@@ -642,6 +670,7 @@ export class WaCallMediaSession {
                 participantCount: participantJids.length
             });
             const callKey = this.info.encryptionKey;
+            let peerJids = [];
             if (participantJids.length > 0) {
                 const meLid = this.deps.authClient.getCurrentCredentials()?.meLid;
                 const meId = this.deps.authClient.getCurrentCredentials()?.meJid;
@@ -651,7 +680,7 @@ export class WaCallMediaSession {
                     const jidBase = toUserJid(jid);
                     return jidBase === ourBase && /:\d+@/.test(jid);
                 }) || ourCredJid);
-                const peerJids = participantJids.filter((jid) => {
+                peerJids = participantJids.filter((jid) => {
                     const jidBase = toUserJid(jid);
                     return jidBase !== ourBase;
                 });
@@ -683,7 +712,7 @@ export class WaCallMediaSession {
                     });
                 }
             }
-            if (this.info.isInitiator && !this.outgoingPreacceptSent) {
+            if (this.info.isInitiator && !this.info.groupJid && !this.outgoingPreacceptSent) {
                 try {
                     const preacceptNode = buildPreacceptStanza(this.info.peerJid, this.info.callId, this.info.callCreator);
                     await this.deps.lowLevelCoordinator.sendNode(preacceptNode);
@@ -696,7 +725,7 @@ export class WaCallMediaSession {
                 }
             }
             await this.connectRelays(relays);
-            if (this.info.groupJid && this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300);
+            if (this.info.groupJid) { await this.sendGroupRelayLatency(peerJids); if (this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300); }
             if (this.srtpSession &&
                 this.rtpSession &&
                 this.opusCodec &&
