@@ -460,7 +460,7 @@ A audiência aceita JIDs de número (`@s.whatsapp.net`) e de LID (`@lid`) mistur
 
 ## Chamadas (VoIP)
 
-As chamadas ficam num export separado, `@pandora/baileys/voip`. Dá para ligar para uma pessoa, abrir chamada de grupo (quem quiser entra e escuta), tocar música na call, aceitar chamada recebida e gravar. Requer `ffmpeg`/`ffprobe` no sistema para tocar mídia.
+As chamadas ficam num export separado, `@pandora/baileys/voip`. Dá para ligar para uma pessoa, abrir chamada de grupo (quem quiser entra e escuta), tocar música e vídeo na call (arquivo, link ou imagem como câmera simulada), aceitar chamada recebida e gravar. Requer `ffmpeg`/`ffprobe` no sistema para tocar mídia.
 
 ```js
 import Voip from '@pandora/baileys/voip'
@@ -482,8 +482,14 @@ const callGrupo = await voip.callGroup(grupoJid, participantes, 'musica.mp3')
 await voip.call('5511999999999', ['musica1.mp3', 'musica2.mp3'])
 await voip.call('5511999999999', 'silence')          // só liga, sem tocar nada
 await voip.call('5511999999999', 'video.mp4', '480p') // chamada de vídeo
+await voip.callGroup(grupoJid, participantes, 'video.mp4', '480p') // vídeo na call do grupo
+await voip.call('5511999999999', { image: 'foto.jpg' }) // câmera simulada: imagem em loop com zoom leve
 
 // Controles durante a call
+await call.playVideo('video.mp4')       // trocar/entrar vídeo no meio da call (arquivo, URL, Buffer ou { image })
+await call.playVideo({ image: 'foto.jpg' }) // câmera simulada a partir de imagem
+await call.stopVideo()                  // tirar o vídeo, áudio continua
+call.isVideo                            // true se está passando vídeo
 call.mute(true)        // mudo
 call.react('💜')       // reagir na call
 call.raiseHand(true)   // levantar a mão

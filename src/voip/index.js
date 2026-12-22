@@ -53,12 +53,15 @@ function applyOrientation(preset, sourceDims) {
 
 const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|mkv|avi|m4v|3gp)(\?|#|$)/i;
 const AUDIO_EXTENSIONS = /\.(mp3|ogg|opus|wav|m4a|aac|flac|weba)(\?|#|$)/i;
+const IMAGE_EXTENSIONS = /\.(jpg|jpeg|png|webp|bmp)(\?|#|$)/i;
 
 function detectKind(source) {
     if (VIDEO_EXTENSIONS.test(source))
         return 'video';
     if (AUDIO_EXTENSIONS.test(source))
         return 'audio';
+    if (IMAGE_EXTENSIONS.test(source))
+        return 'image';
     return null;
 }
 
@@ -127,6 +130,32 @@ function getEffectiveRotation(videoStream) {
     return 0;
 }
 
+// Camera simulada: imagem vira video em loop (zoom leve) pra tocar na call.
+async function imageToLoopVideo(imagePath, tmpDir) {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const os = await import('node:os');
+    const dir = tmpDir || os.tmpdir();
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const out = path.join(dir, `voip_cam_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`);
+    await promisify(execFile)('ffmpeg', ['-y', '-v', 'error', '-loop', '1', '-i', imagePath,
+        '-vf', "scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2,zoompan=z=min(zoom+0.0008\\,1.12):d=300:s=854x480:fps=30,format=yuv420p",
+        '-t', '10', '-c:v', 'libx264', '-preset', 'veryfast', '-an', out], { timeout: 60_000 });
+    return out;
+}
+export async function prepareVideoSource(source, opts = {}) {
+    const item = Buffer.isBuffer(source) ? { video: source } : source;
+    if (item && typeof item === 'object' && Buffer.isBuffer(item.video || item.image)) {
+        const os = await import('node:os');
+        const dir = opts.tmpDir || os.tmpdir();
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        const ext = item.image ? '.jpg' : '.mp4';
+        const file = path.join(dir, `voip_src_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+        fs.writeFileSync(file, item.video || item.image);
+        return normalizeItem(item.image ? { image: file } : { video: file }, opts.ffprobePath || 'ffprobe', opts.tmpDir);
+    }
+    return normalizeItem(item, opts.ffprobePath || 'ffprobe', opts.tmpDir);
+}
 async function normalizeItem(item, ffprobePath, tmpDir) {
     let kind;
     let rawSource;
@@ -145,8 +174,12 @@ async function normalizeItem(item, ffprobePath, tmpDir) {
             rawSource = item.audio;
             kind = 'audio';
         }
+        else if (item.image) {
+            rawSource = item.image;
+            kind = 'image';
+        }
         else {
-            throw new Error('Playlist item must be a string, or an object with a "video" or "audio" key.');
+            throw new Error('Playlist item must be a string, or an object with a "video", "audio" or "image" key.');
         }
     }
     else {
@@ -155,7 +188,7 @@ async function normalizeItem(item, ffprobePath, tmpDir) {
     let source = rawSource;
     let isTemp = false;
     if (isUrl(rawSource)) {
-        const extHint = kind === 'video' ? '.mp4' : '.audio';
+        const extHint = kind === 'video' ? '.mp4' : kind === 'image' ? '.jpg' : '.audio';
         const maxBytes = kind === 'video' ? 50 * 1024 * 1024 : 20 * 1024 * 1024;
         source = await downloadToTemp(rawSource, extHint, maxBytes, tmpDir);
         isTemp = true;
@@ -163,9 +196,16 @@ async function normalizeItem(item, ffprobePath, tmpDir) {
     else if (!fs.existsSync(rawSource)) {
         throw new Error(`Media file not found: ${rawSource}`);
     }
+    let fromImage = false;
+    if (kind === 'image') {
+        source = await imageToLoopVideo(source, tmpDir);
+        kind = 'video';
+        fromImage = true;
+        isTemp = true;
+    }
     const probed = await probeMedia(source, ffprobePath);
     const durationMs = probed.durationMs ?? undefined;
-    const result = { kind, source, isTemp, durationMs, autoAdvance };
+    const result = { kind, source, isTemp, durationMs: fromImage ? undefined : durationMs, autoAdvance, fromImage };
     if (kind === 'video' && probed.width && probed.height) {
         result.sourceWidth = probed.width;
         result.sourceHeight = probed.height;
@@ -187,6 +227,7 @@ class VoipCall extends EventEmitter {
     #autoDowngrade;
     #startVideoOnFirst;
     #videoDown = false;
+    #manualVideo = null;
     #silenced = false;
     #connected = false;
     #participants = 0;
@@ -271,6 +312,35 @@ class VoipCall extends EventEmitter {
     }
     get isVideoDowngraded() {
         return this.#videoDown;
+    }
+    get isVideo() {
+        return !!this.#manualVideo || (this.#items[this.#index]?.kind === 'video' && !this.#videoDown);
+    }
+    // Toca video (arquivo, URL, Buffer ou imagem=camera simulada) na call ativa.
+    async playVideo(source, opts = {}) {
+        const callId = this.#activeCall?.callId;
+        if (!callId || this.#ended) throw new Error('playVideo: nenhuma call ativa.');
+        const item = await prepareVideoSource(source, opts);
+        if (item.kind !== 'video') throw new Error('playVideo: fonte nao e video nem imagem.');
+        await this.#coordinator.loadVideo(callId, item.source);
+        if (!item.fromImage && opts.withAudio !== false) {
+            try { await this.#coordinator.loadAudio(callId, item.source); } catch { /* video sem audio */ }
+        }
+        await this.#coordinator.startVideoMidCall(callId);
+        this.#videoDown = false;
+        this.#manualVideo = item;
+        this.touch();
+        this.emit('video_started', { source: item.source, fromImage: !!item.fromImage });
+        return item;
+    }
+    async stopVideo() {
+        const callId = this.#activeCall?.callId;
+        if (!callId) return false;
+        await this.#coordinator.stopVideoMidCall(callId, { keepSource: true });
+        this.#videoDown = true;
+        this.#manualVideo = null;
+        this.emit('video_stopped');
+        return true;
     }
     async _onPeerVideo(change) {
         if (!this.#autoDowngrade || this.#ended || this.#silenced || this.#videoDown)
@@ -519,6 +589,7 @@ export default class Voip {
         return this.#launch(groupJid, media, resolution, options, (client, first, videoConfig) => client.callGroup(groupJid, list, {
             audioSource: first.source,
             isVideo: first.kind === 'video',
+            ...(first.kind === 'video' ? { videoSource: first.source } : {}),
             durationMs: 0,
             videoConfig,
         }));

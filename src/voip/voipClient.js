@@ -104,6 +104,9 @@ export class ActiveCall extends EventEmitter {
     shareScreen = (sharing = true) => this.#coordinator.setScreenShare(this.callId, !!sharing);
     react = (emoji) => this.#coordinator.sendReaction(this.callId, emoji);
     upgradeToVideo = () => this.#coordinator.startVideoMidCall(this.callId);
+    loadVideo = (source) => this.#coordinator.loadVideo(this.callId, source);
+    startVideo = () => this.#coordinator.startVideoMidCall(this.callId);
+    stopVideo = () => this.#coordinator.stopVideoMidCall(this.callId, { keepSource: true });
     end = async () => {
         if (this.#ended)
             return;
@@ -315,6 +318,10 @@ export class VoipClient {
         if (audioFile) {
             try { await coordinator.loadAudio(callId, audioFile); }
             catch (e) { console.error(`[ VOIP ] Failed to load audio for group call ${callId}:`, e?.message || e); }
+        }
+        if (opts.isVideo && opts.videoSource) {
+            try { await coordinator.loadVideo(callId, opts.videoSource); }
+            catch (e) { console.error(`[ VOIP ] Failed to load video for group call ${callId}:`, e?.message || e); }
         }
         return this.#track(coordinator, callId, durationMs);
     };
