@@ -507,6 +507,13 @@ export function buildAcceptReceiptStanza(peerDeviceJid, acceptMsgId, callId, cal
     });
 }
 
+export function buildEncRekeyReceiptStanza(peerDeviceJid, msgId, callId, callCreator, ourJid) {
+    return buildReceiptNode({
+        kind: 'custom',
+        attrs: { to: peerDeviceJid, id: msgId, from: ourJid },
+        content: [{ tag: 'enc_rekey', attrs: { 'call-id': callId, 'call-creator': callCreator } }]
+    });
+}
 export const VideoState = {
     Disabled: 0,
     Enabled: 1,
