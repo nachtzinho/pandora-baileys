@@ -102,13 +102,13 @@ function encodeProtobufLengthDelimited(fieldNumber, data) {
     const len = encodeVarint(data.length);
     return concatBytes([tag, len, data]);
 }
-export function buildSenderSubscriptions(ssrc) {
-    const inner = concatBytes([
+export function buildSenderSubscriptions(ssrcOrList) {
+    const list = [...new Set((Array.isArray(ssrcOrList) ? ssrcOrList : [ssrcOrList]).map((v) => v >>> 0).filter(Boolean))];
+    return concatBytes(list.map((ssrc) => encodeProtobufLengthDelimited(1, concatBytes([
         encodeProtobufVarintField(3, ssrc),
         encodeProtobufVarintField(5, 0),
         encodeProtobufVarintField(6, 0)
-    ]);
-    return encodeProtobufLengthDelimited(1, inner);
+    ]))));
 }
 export function buildSSRCSubscriptionList(selfSsrcs, peerSsrcs, selfPid, peerPid) {
     const entries = [];
@@ -153,7 +153,7 @@ export function createWasmStreamDescriptors(streamSsrcs) {
         const ssrc = streamSsrcs[i];
         if (ssrc === 0)
             continue;
-        const plan = WASM_STREAM_DESCRIPTOR_PLAN[i];
+        const plan = WASM_STREAM_DESCRIPTOR_PLAN[i] || { participant: 1 + Math.floor((i - 9) / 3), layer: (i - 9) % 3 };
         const parts = [];
         if (plan.participant !== 0)
             parts.push(encodeProtobufVarintField(1, plan.participant));

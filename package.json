@@ -1,6 +1,6 @@
 {
   "name": "@pandora/baileys",
-  "version": "1.2.9",
+  "version": "1.2.10",
   "description": "Pandora Baileys — biblioteca WhatsApp completa para bots: mensagens, botões, listas, figurinha com áudio, status, grupos, canais e chamadas, sem dependências.",
   "license": "MIT",
   "type": "module",

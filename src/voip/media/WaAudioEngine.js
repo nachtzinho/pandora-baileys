@@ -191,10 +191,16 @@ export class WaAudioEngine {
         this.audioPosition = 0;
         this.audioFinished = false;
         const duration = this.audioBuffer.length / this.sampleRate;
+        let peak = 0, sumSq = 0;
+        for (let i = 0; i < this.audioBuffer.length; i++) { const v = Math.abs(this.audioBuffer[i]); if (v > peak) peak = v; sumSq += this.audioBuffer[i] * this.audioBuffer[i]; }
+        const rms = this.audioBuffer.length ? Math.sqrt(sumSq / this.audioBuffer.length) : 0;
         this.logger.media('audio file loaded', {
             samples: this.audioBuffer.length,
-            durationSec: duration
+            durationSec: duration,
+            peak: Number(peak.toFixed(3)),
+            rms: Number(rms.toFixed(4))
         });
+        if (!this.audioBuffer.length || peak < 0.001) throw new Error(`audio decodificado vazio/silencio: ${audioPath} samples=${this.audioBuffer.length} peak=${peak.toFixed(4)}`);
     }
     int16ToFloat32(pcmData) {
         const float32 = new Float32Array(pcmData.length);

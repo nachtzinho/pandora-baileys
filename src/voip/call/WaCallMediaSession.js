@@ -634,7 +634,18 @@ export class WaCallMediaSession {
         const joinedDevices = [...new Set(others.flatMap((u) => u.devices.length ? u.devices : (this.info.relayData?.participantJids || []).filter((j) => toUserJid(j) === toUserJid(u.jid))))];
         joinedDevices.forEach((d)=>this.groupJoinedDevices.add(d));
         if (joinedDevices.length) {
-            this.peerSsrcs = joinedDevices.map((d) => generateSecureSsrc(this.info.callId, this.ensureDeviceJid(d)));
+            // SSRC e HKDF da string exata do JID: o peer pode derivar do device
+            // em PN ou LID. Assinar as duas formas, audio/video/app-data, de
+            // TODOS os devices que entraram (antes: so o primeiro, so audio).
+            const variants = new Set();
+            for (const d of joinedDevices) {
+                const dev = this.ensureDeviceJid(d);
+                const m = dev.match(/^([^:@]+)(?::(\d+))?@(.+)$/);
+                const forms = new Set([dev]);
+                if (m) for (const srv of ['lid', 's.whatsapp.net']) forms.add(`${m[1]}:${m[2] || 0}@${srv}`);
+                for (const f of forms) for (const c of [0, 2, 6]) variants.add(generateSecureSsrc(this.info.callId, f, c));
+            }
+            this.peerSsrcs = [...variants];
             this.sctpRelay.setSubscriptionSsrcs?.(this.peerSsrcs);
             this.sctpRelay.setSubscriptionSsrc(this.peerSsrcs[0] ?? 0);
             if (this.sctpRelay.hasConnection()) this.sctpRelay.resendSubscriptions?.();
@@ -1819,7 +1830,7 @@ export class WaCallMediaSession {
     }
     diagnostics() {
         const relay = this.sctpRelay.getDiagnostics?.() || {};
-        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0 };
+        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, subs:this.peerSsrcs.length, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0 };
     }
     async connectRelays(endpoints) {
         this.logger.debug('connecting relays', {
@@ -1874,6 +1885,7 @@ export class WaCallMediaSession {
         if (this.info.mediaType === CallMediaType.Video) {
             this.sctpRelay.setVideoSsrc(this.videoSsrc);
         }
+        this.sctpRelay.setSubscriptionSsrcs?.(this.peerSsrcs);
         this.sctpRelay.setSubscriptionSsrc(this.peerSsrcs[0] ?? 0);
         try {
             await this.sctpRelay.configureRelays(relays);

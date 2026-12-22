@@ -67,17 +67,7 @@ export class WaManualRelay extends EventEmitter {
 
   setStreamSsrcs(streamSsrcs) {
     const out = Array.from(streamSsrcs, (v) => v >>> 0);
-    const used = new Set(out.slice(0, 6).filter((v) => v !== 0));
-    for (let i = 6; i < 9; i++) {
-      for (let attempt = 0; attempt < 64; attempt++) {
-        const candidate = randomBytes(4).readUInt32LE(0);
-        if (candidate === 0 || used.has(candidate)) continue;
-        out[i] = candidate;
-        used.add(candidate);
-        break;
-      }
-    }
-    this.streamSsrcs = out;
+    this.streamSsrcs = out.slice(0, 9);
   }
 
   getRxStunStats() { return { ...this.rxStun }; }
@@ -109,7 +99,7 @@ export class WaManualRelay extends EventEmitter {
       if (conn.state !== ConnectionState.Open || !conn.dataChannel) continue;
       const relayInfo = conn.relayInfo;
       const username = TEXT_ENCODER.encode(`${relayInfo.authToken || relayInfo.token || ''}:${conn.localUfrag}`);
-      const subs = this.subscriptionSsrc ? buildSenderSubscriptions(this.subscriptionSsrc) : undefined;
+      const subsList = this.subscriptionSsrcs.length ? this.subscriptionSsrcs : (this.subscriptionSsrc ? [this.subscriptionSsrc] : []); const subs = subsList.length ? buildSenderSubscriptions(subsList) : undefined;
       try { this.sendToChannel(conn, toArrayBuffer(buildBindingRequest(username, TEXT_ENCODER.encode(relayInfo.key || ''), subs, { iceRole: 'controlling' }))); this.rxStun.bindSent++; } catch {}
     }
   }
@@ -473,7 +463,8 @@ export class WaManualRelay extends EventEmitter {
       ? [...this.streamSsrcs]
       : [this.audioSsrc, 0, 0, this.videoSsrc || 0, 0, 0, 0, 0, 0];
     streamSsrcs[0] = this.audioSsrc;
-    if (this.subscriptionSsrc) streamSsrcs[3] = this.subscriptionSsrc;
+    if (this.videoSsrc) streamSsrcs[3] = this.videoSsrc;
+    for (const sub of (this.subscriptionSsrcs.length ? this.subscriptionSsrcs : (this.subscriptionSsrc ? [this.subscriptionSsrc] : []))) if (!streamSsrcs.includes(sub)) streamSsrcs.push(sub);
     const descriptors = createWasmStreamDescriptors(streamSsrcs);
     const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
