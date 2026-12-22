@@ -559,19 +559,27 @@ export class WaCallMediaSession {
     async sendGroupRelayLatency(targets) {
         if (!this.info.groupJid || !this.info.relayData?.endpoints?.length) return;
         const meId = this.deps.authClient.getCurrentCredentials()?.meJid ?? '';
-        const destinations = this.info.relayData.participantJids || [];
-        const relays = this.info.relayData.endpoints.filter((e) => e.relayName).map((e) => ({ relayName: e.relayName, latency: e.c2rRtt || 0, addressBytes: e.addressBytes }));
+        const destinations = (this.info.relayData.participantJids || []).filter((j) => toUserJid(j) !== toUserJid(this.info.callCreator));
+        const relays = this.info.relayData.endpoints.filter((e) => e.relayName);
         if (!relays.length) return;
-        for (const target of [...new Set((targets || []).filter(Boolean))]) {
-            const key = toUserJid(target);
-            if (this.groupRelayLatencySentTo.has(key)) continue;
-            this.groupRelayLatencySentTo.add(key);
-            try {
-                await this.deps.lowLevelCoordinator.sendNode(buildRelayLatencyStanza(target, this.info.callId, this.info.callCreator, relays, destinations, meId));
-                await this.deps.lowLevelCoordinator.sendNode(buildTransportStanza(toUserJid(target), this.info.callId, this.info.callCreator, meId));
-                this.logger.media('group relaylatency+transport sent', { callId: this.info.callId });
-            } catch (err) { this.groupRelayLatencySentTo.delete(key); this.logger.warn('group relaylatency failed', { message: toError(err).message }); }
-        }
+        const fresh = [...new Set((targets || []).filter(Boolean).map(toUserJid))].filter((t) => !this.groupRelayLatencySentTo.has(t));
+        if (!fresh.length && this.groupRelayAnnounced) return;
+        fresh.forEach((t) => this.groupRelayLatencySentTo.add(t));
+        const callAddr = `${this.info.callId}@call`;
+        try {
+            let first = !this.groupRelayAnnounced;
+            for (const e of relays) {
+                const relay = [{ relayName: e.relayName, latency: e.c2rRtt || 0, addressBytes: e.addressBytes }];
+                const node = buildRelayLatencyStanza(callAddr, this.info.callId, this.info.callCreator, relay, first ? destinations : [], meId);
+                node.attrs.to = callAddr;
+                await this.deps.lowLevelCoordinator.sendNode(node);
+                first = false;
+            }
+            await this.deps.lowLevelCoordinator.sendNode(buildTransportStanza(callAddr, this.info.callId, this.info.callCreator, meId, '4', '0'));
+            await this.deps.lowLevelCoordinator.sendNode(buildMuteV2Stanza(callAddr, this.info.callId, this.info.callCreator, 0, meId));
+            this.groupRelayAnnounced = true;
+            this.logger.media('group relaylatency+transport sent', { callId: this.info.callId, relays: relays.length });
+        } catch (err) { fresh.forEach((t) => this.groupRelayLatencySentTo.delete(t)); this.logger.warn('group relaylatency failed', { message: toError(err).message }); }
     }
     async handleGroupInfo(groupInfo) {
         if (!groupInfo) return;
