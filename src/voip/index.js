@@ -191,6 +191,9 @@ class VoipCall extends EventEmitter {
     _itemTimer = null;
     constructor(items, onRelease, opts = {}) {
         super();
+        // Nunca derrubar o processo: 'error' sem listener lanca no EventEmitter.
+        this.lastError = null;
+        this.on('error', (err) => { this.lastError = err; });
         this.#items = items;
         this.#onRelease = onRelease;
         this.#autoEndCall = opts.autoEndCall === undefined ? true : !!opts.autoEndCall;
@@ -554,6 +557,8 @@ export default class Voip {
                     clearTimeout(safetyTimer.handle);
                 safetyTimer.handle = setTimeout(() => {
                     call.emit('error', new Error('Safety timeout — call never reached ended/error.'));
+                    try { call.hangup()?.catch?.(() => {}); } catch {}
+                    call._finish('safety-timeout');
                     this.#calls.delete(call);
                 }, ms);
             };

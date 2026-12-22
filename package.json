@@ -1,6 +1,6 @@
 {
   "name": "@pandora/baileys",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Pandora Baileys — biblioteca WhatsApp Web zero-dependências, junção limpa de @dnuzi/baileys e @zervonexx/baileys sem auto-follow/banner.",
   "license": "MIT",
   "type": "module",
