@@ -91,6 +91,7 @@ export class WaCallMediaSession {
     appDataSrtpSession = null;
     peerAppDataSsrcs = new Set();
     groupHeartbeatTimer = null;
+    mediaStartTimer = null;
     lastRekeyTx = null;
     constructor(options) {
         this.deps = options.deps;
@@ -565,15 +566,21 @@ export class WaCallMediaSession {
         const creds = this.deps.authClient.getCurrentCredentials();
         const selfBase = toUserJid(creds?.meLid || creds?.meJid || '');
         const others = connected.filter((u) => toUserJid(u.jid) !== selfBase);
-        if (others.length) this.delegate.emitState?.(this.info);
+        if (others.length) {
+            if (!this.acceptedByJid) this.acceptedByJid = others[0].devices[0] || others[0].jid;
+            this.delegate.emitState?.(this.info);
+            if (this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300);
+        }
         const rekey = groupInfo.attrs?.rekey;
         const tx = Number(groupInfo.attrs?.['transaction-id']);
         if (rekey && rekey !== '0' && Number.isFinite(tx) && tx !== this.lastRekeyTx
             && connected.some((u) => toUserJid(u.jid) === selfBase) && others.length) {
+            const devices = [...new Set(others.flatMap((u) => u.devices.length ? u.devices : (this.info.relayData?.participantJids || []).filter((j) => toUserJid(j) === toUserJid(u.jid))))];
+            if (!devices.length) { this.logger.warn('group rekey skipped: no device jid for connected participants'); return; }
             this.lastRekeyTx = tx;
             const callKey = generateCallKey();
             this.info.encryptionKey = callKey;
-            for (const u of others) for (const device of u.devices) {
+            for (const device of devices) {
                 try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); }
                 catch (err) { this.logger.warn('group rekey send failed', { message: toError(err).message }); }
             }
@@ -660,6 +667,13 @@ export class WaCallMediaSession {
                     const peerDeviceSsrc = generateSecureSsrc(this.info.callId, peerDeviceJid);
                     this.peerSsrcs = [peerDeviceSsrc];
                 }
+                if (this.info.mediaType === CallMediaType.Video) {
+                    const newVideoSsrc = generateSecureSsrc(this.info.callId, ourDeviceJid, 2);
+                    if (newVideoSsrc !== this.videoSsrc) {
+                        this.videoSsrc = newVideoSsrc;
+                        this.videoRtpStream = new VideoRtpStream(newVideoSsrc, videoRtpDurationSamples(this.videoEngine.frameDurationMs));
+                    }
+                }
                 if (callKey) {
                     this.initSrtpKeys();
                 }
@@ -682,6 +696,7 @@ export class WaCallMediaSession {
                 }
             }
             await this.connectRelays(relays);
+            if (this.info.groupJid && this.sctpRelay.hasConnection()) this.scheduleMediaFlow(300);
             if (this.srtpSession &&
                 this.rtpSession &&
                 this.opusCodec &&
@@ -1254,6 +1269,8 @@ export class WaCallMediaSession {
     }
     cleanup() {
         if (this.groupHeartbeatTimer) { clearInterval(this.groupHeartbeatTimer); this.groupHeartbeatTimer = null; }
+        if (this.mediaStartTimer) { clearTimeout(this.mediaStartTimer); this.mediaStartTimer = null; }
+        this.mediaFlowStarted = false;
         this.logger.warn('[DIAG] cleanup entered', { callId: this.info.callId, state: this.info.stateData.state });
         const opusStats = this.opusCodec?.getStats();
         this.logger.media('call stats', {
@@ -1497,7 +1514,20 @@ export class WaCallMediaSession {
         this.encodeBufferPos = 0;
         this.realAudioSendCount = 0;
     }
+    scheduleMediaFlow(delayMs = 300) {
+        if (this.mediaFlowStarted || this.mediaStartTimer || this.info.isEnded) return;
+        this.mediaStartTimer = setTimeout(() => {
+            this.mediaStartTimer = null;
+            if (!this.info.isEnded && this.sctpRelay.hasConnection()) this.startMediaFlow();
+        }, delayMs);
+        this.mediaStartTimer.unref?.();
+    }
     onRelayConnected() {
+        if (this.info.groupJid && this.info.stateData.state === CallState.Ringing) {
+            try { this.info.applyTransition({ type: 'media_connected' }); this.delegate.emitState(this.info); } catch {}
+            this.scheduleMediaFlow(300);
+            return;
+        }
         if (this.info.stateData.state === CallState.Connecting) {
             try {
                 this.info.applyTransition({ type: 'media_connected' });
@@ -1783,6 +1813,7 @@ export class WaCallMediaSession {
         }
     }
     startMediaFlow() {
+        if (this.mediaFlowStarted) { this.audioEngine.startPlayback(); this.audioEngine.startCapture(); this.videoEngine.start(); return; }
         this.mediaStartedAtMs = Date.now();
         this.mediaFlowStarted = true;
         this.logger.warn('[DIAG] startMediaFlow entered', { callId: this.info.callId });

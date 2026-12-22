@@ -129,7 +129,7 @@ export class CallInfo {
                 s.endReason = transition.reason;
                 break;
             case 'media_connected':
-                if (s.state !== CallState.Connecting) {
+                if (s.state !== CallState.Connecting && !(this.groupJid && s.state === CallState.Ringing)) {
                     throw new InvalidTransition(s.state, transition.type);
                 }
                 s.state = CallState.Active;
