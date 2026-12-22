@@ -48,7 +48,7 @@ export class WaManualRelay extends EventEmitter {
   videoSsrc = 0;
   subscriptionSsrc = 0;
   streamSsrcs = null;
-  rxStun = { bindReq: 0, bindAnswered: 0, bindSent: 0, allocOk: 0, allocErr: 0, pong: 0, other: 0 };
+  rxStun = { bindReq: 0, bindAnswered: 0, bindSent: 0, allocOk: 0, allocErr: 0, pong: 0, other: 0, allocSent: 0, pingSent: 0, keepaliveTicks: 0, staleRefreshes: 0 };
   subscriptionSsrcs = [];
   configuring = false;
   globalBuffer = [];
@@ -81,7 +81,7 @@ export class WaManualRelay extends EventEmitter {
   }
 
   getRxStunStats() { return { ...this.rxStun }; }
-  getDiagnostics() { return { ...this.rxStun, connected:this.getConnectedCount(), sent:this.stats.sent, received:this.stats.received }; }
+  getDiagnostics() { let lastRx=0; for (const [,c] of this.connections) lastRx=Math.max(lastRx,c.lastRxAt||0); return { ...this.rxStun, connected:this.getConnectedCount(), sent:this.stats.sent, received:this.stats.received, relayRxAgeMs:lastRx?Date.now()-lastRx:-1 }; }
 
   setVideoSsrc(ssrc) {
     this.videoSsrc = ssrc;
@@ -376,6 +376,7 @@ export class WaManualRelay extends EventEmitter {
         settle(err);
       });
       dc.on('message', (payload) => {
+        conn.lastRxAt = Date.now();
         this.handleRelayStun(conn, relayInfo, payload);
         conn.stats.receivedPackets++;
         conn.stats.receivedBytes += byteLengthOf(payload);
@@ -476,6 +477,7 @@ export class WaManualRelay extends EventEmitter {
     const descriptors = createWasmStreamDescriptors(streamSsrcs);
     const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
+    this.rxStun.allocSent++;
     this.sendToChannel(conn, conn.allocatePacket);
     this.logger.trace('allocate sent', { connectionId, size: packet.length });
   }
@@ -509,14 +511,36 @@ export class WaManualRelay extends EventEmitter {
     conn.dataChannel = null;
   }
 
+  keepaliveTick(conn) {
+    if (conn.state !== ConnectionState.Open || !conn.dataChannel) return;
+    this.rxStun.keepaliveTicks++;
+    conn.keepaliveCount = (conn.keepaliveCount || 0) + 1;
+    // Allocate refresh MUST be rebuilt: resending the cached packet repeats the
+    // same STUN transaction-id, the relay treats it as a retransmit, stops
+    // answering after ~20s and the allocation expires (diag: allocOk/pong
+    // frozen, rtpRx=0). A fresh transaction-id each tick keeps it alive.
+    this.sendStunAllocateOnOpen(conn, conn.relayInfo);
+    this.rxStun.pingSent++;
+    this.sendToChannel(conn, toArrayBuffer(buildWhatsAppPing()));
+    // Consent/binding refresh every 5s so subscriptions stay registered.
+    if (conn.keepaliveCount % 5 === 0) this.sendBindingRequests();
+    // Relay silent for >10s while open: force full refresh and try to bring
+    // up any other announced endpoint that never connected.
+    const silentMs = conn.lastRxAt ? Date.now() - conn.lastRxAt : 0;
+    if (silentMs > 10_000 && conn.keepaliveCount % 5 === 0) {
+      this.rxStun.staleRefreshes++;
+      this.logger.warn('[RELAY] silent relay, forcing allocation+binding refresh', { connectionId: conn.relayInfo.id, silentMs });
+      this.sendBindingRequests();
+      for (const [, other] of this.connections) {
+        if (other !== conn && other.state !== ConnectionState.Open && other.state !== ConnectionState.Connecting) void this.ensureConnection(other.relayInfo);
+      }
+    }
+  }
+
   startKeepalive(conn) {
     if (conn.keepaliveTimer) clearInterval(conn.keepaliveTimer);
-    conn.keepaliveTimer = setInterval(() => {
-      if (conn.state !== ConnectionState.Open || !conn.dataChannel) return;
-
-      if (conn.allocatePacket) this.sendToChannel(conn, conn.allocatePacket);
-      this.sendToChannel(conn, toArrayBuffer(buildWhatsAppPing()));
-    }, CONFIG.KEEPALIVE_INTERVAL_MS);
+    conn.lastRxAt = Date.now();
+    conn.keepaliveTimer = setInterval(() => this.keepaliveTick(conn), CONFIG.KEEPALIVE_INTERVAL_MS);
   }
 
   flushBufferedPackets(conn) {
