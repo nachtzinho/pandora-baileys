@@ -71,6 +71,12 @@ export async function routeCallStanza(manager, deps, node, logger) {
         case 'video':
             await manager.handleCallVideo(node, normalizedPeerJid);
             break;
+        case 'group_update':
+            await manager.handleCallGroupUpdate(node, normalizedPeerJid);
+            break;
+        case 'enc_rekey':
+            await manager.handleCallEncRekey(node, normalizedPeerJid);
+            break;
         case 'relay_election':
             manager.handleRelayElection(node);
             break;

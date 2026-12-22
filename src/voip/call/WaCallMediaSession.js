@@ -2,7 +2,7 @@ import { toUserJid } from '../shim/protocol.js';
 import { getFirstNodeChild, getNodeChildrenByTag } from '../shim/transport.js';
 import { toError, uint8TimingSafeEqual } from '../shim/util.js';
 import { concatBytes, EMPTY_BYTES, readUInt32BE, toArrayBuffer } from '../bytes.js';
-import { derivePerJidSrtpKey } from '../crypto/encryption.js';
+import { derivePerJidSrtpKey, generateCallKey } from '../crypto/encryption.js';
 import { SrtpSession } from '../crypto/srtp.js';
 import { SrtcpSendContext } from '../crypto/rtcp.js';
 import { generateSecureSsrc } from '../crypto/ssrc.js';
@@ -18,7 +18,7 @@ import { parseRelayFromAck } from '../relay/relay-ack.js';
 import { isRtpPacket, isStunPacket } from '../relay/stun.js';
 import { deriveWasmRelayStreamSsrcs } from '../crypto/ssrc.js';
 import { WaManualRelay } from '../relay/WaManualRelay.js';
-import { buildAcceptReceiptStanza, buildAcceptStanza, buildMuteV2Stanza, buildPreacceptStanza, buildRaiseHandStanza, buildRejectStanza, buildRelaylatencyForwardStanza, buildRelayLatencyStanza, buildTerminateStanza, buildTransportStanza, buildVideoStateStanza, decryptCallKey, extractNodeInfo, extractRelayEndpoints, needsDecryption, parseMuteV2, parseRaiseHandState, VideoDecAccept, VideoDecRequest, VideoState } from '../signaling/signaling.js';
+import { buildAcceptReceiptStanza, buildEncRekeyStanza, buildHeartbeatStanza, buildAcceptStanza, buildMuteV2Stanza, buildPreacceptStanza, buildRaiseHandStanza, buildRejectStanza, buildRelaylatencyForwardStanza, buildRelayLatencyStanza, buildTerminateStanza, buildTransportStanza, buildVideoStateStanza, decryptCallKey, extractNodeInfo, extractRelayEndpoints, needsDecryption, parseMuteV2, parseRaiseHandState, VideoDecAccept, VideoDecRequest, VideoState } from '../signaling/signaling.js';
 import { CallDirection, CallMediaType, CallState, EndCallReason, PayloadType, SRTP_AUTH_TAG_LEN, SRTP_RECV_AUTH_TAG_LEN, SRTP_SEND_AUTH_TAG_LEN } from '../types.js';
 
 
@@ -90,6 +90,8 @@ export class WaCallMediaSession {
     appDataStream = null;
     appDataSrtpSession = null;
     peerAppDataSsrcs = new Set();
+    groupHeartbeatTimer = null;
+    lastRekeyTx = null;
     constructor(options) {
         this.deps = options.deps;
         this.logger = options.logger;
@@ -543,6 +545,53 @@ export class WaCallMediaSession {
             await this.connectRelays(relays);
         }
     }
+
+    startGroupHeartbeat() {
+        if (!this.info.groupJid || this.groupHeartbeatTimer) return;
+        const send = () => { if (!this.info.isEnded) this.deps.lowLevelCoordinator.sendNode(buildHeartbeatStanza(this.info.callId, this.info.callCreator)).catch(() => {}); };
+        send();
+        this.groupHeartbeatTimer = setInterval(send, 10_000);
+        this.groupHeartbeatTimer.unref?.();
+    }
+    async handleGroupInfo(groupInfo) {
+        if (!groupInfo) return;
+        const users = [...getNodeChildrenByTag(groupInfo, 'user'), ...getNodeChildrenByTag(groupInfo, 'participant')];
+        const roster = users.map((u) => ({
+            jid: u.attrs?.jid, state: u.attrs?.state,
+            devices: getNodeChildrenByTag(u, 'device').map((d) => d.attrs?.jid).filter(Boolean)
+        })).filter((u) => u.jid);
+        this.info.groupParticipants = roster;
+        const connected = roster.filter((u) => u.state === 'connected');
+        const creds = this.deps.authClient.getCurrentCredentials();
+        const selfBase = toUserJid(creds?.meLid || creds?.meJid || '');
+        const others = connected.filter((u) => toUserJid(u.jid) !== selfBase);
+        if (others.length) this.delegate.emitState?.(this.info);
+        const rekey = groupInfo.attrs?.rekey;
+        const tx = Number(groupInfo.attrs?.['transaction-id']);
+        if (rekey && rekey !== '0' && Number.isFinite(tx) && tx !== this.lastRekeyTx
+            && connected.some((u) => toUserJid(u.jid) === selfBase) && others.length) {
+            this.lastRekeyTx = tx;
+            const callKey = generateCallKey();
+            this.info.encryptionKey = callKey;
+            for (const u of others) for (const device of u.devices) {
+                try { await this.deps.lowLevelCoordinator.sendNode(await buildEncRekeyStanza(this.deps, this.info.callId, this.info.callCreator, tx, device, callKey)); }
+                catch (err) { this.logger.warn('group rekey send failed', { message: toError(err).message }); }
+            }
+            this.initSrtpKeys?.();
+        }
+    }
+    async handleCallGroupUpdate(node) {
+        const inner = getFirstNodeChild(node);
+        const groupInfo = inner ? [...(inner.content || [])].find((c) => c.tag === 'group_info') : null;
+        await this.handleGroupInfo(groupInfo);
+        const relays = extractRelayEndpoints(inner || node);
+        if (relays.length && !this.sctpRelay.hasConnection()) await this.connectRelays(relays);
+    }
+    async handleCallEncRekey(node, peerJid) {
+        const inner = getFirstNodeChild(node);
+        const key = await decryptCallKey(this.deps, inner, peerJid, this.logger);
+        if (key) { this.info.encryptionKey = key; this.initSrtpKeys?.(); }
+    }
     async handleCallAck(node) {
         const ackType = node.attrs?.type;
         if (ackType !== 'offer')
@@ -566,6 +615,8 @@ export class WaCallMediaSession {
         }
         const { relays, participantJids, uuid, selfPid, peerPid, hbhKey } = parseRelayFromAck(node);
         this.info.offerAckAt = Date.now();
+        this.startGroupHeartbeat();
+        await this.handleGroupInfo([...(node.content || [])].find((c) => c.tag === 'group_info') || [...(getFirstNodeChild(node)?.content || [])].find((c) => c.tag === 'group_info'));
         this.info.offerAckError = null;
         this.delegate.emitOfferAck?.(this.info, { ok: true, relayCount: relays.length, participantCount: participantJids.length });
         this.delegate.emitState?.(this.info);
@@ -1202,6 +1253,7 @@ export class WaCallMediaSession {
         }
     }
     cleanup() {
+        if (this.groupHeartbeatTimer) { clearInterval(this.groupHeartbeatTimer); this.groupHeartbeatTimer = null; }
         this.logger.warn('[DIAG] cleanup entered', { callId: this.info.callId, state: this.info.stateData.state });
         const opusStats = this.opusCodec?.getStats();
         this.logger.media('call stats', {

@@ -227,7 +227,8 @@ export class VoipClient {
             peerJid,
             isVideo: !!opts.isVideo,
             audioFile,
-            videoConfig: opts.videoConfig
+            videoConfig: opts.videoConfig,
+            ackTimeoutMs: opts.ackTimeoutMs
         });
         if (this.#coordinator !== coordinator) {
             throw new Error('Connection closed while placing the call.');
@@ -310,7 +311,8 @@ export class VoipClient {
             participants: list,
             isVideo: !!opts.isVideo,
             audioFile,
-            videoConfig: opts.videoConfig
+            videoConfig: opts.videoConfig,
+            ackTimeoutMs: opts.ackTimeoutMs
         });
         if (this.#coordinator !== coordinator) {
             throw new Error('Connection closed while placing the group call.');

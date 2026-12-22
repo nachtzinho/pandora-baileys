@@ -95,7 +95,8 @@ export async function decryptCallKey(deps, node, peerJid, logger) {
     }
     return undefined;
 }
-const CAPABILITY_OFFER = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe4, 0xbb, 0x13]);
+const CAPABILITY_OFFER = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe4, 0xbb, 0x07]);
+const CAPABILITY_VIDEO_OFFER = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe0, 0xfa, 0x03]);
 const CAPABILITY_PREACCEPT = new Uint8Array([0x01, 0x05, 0xff, 0x09, 0xe4, 0xbb, 0x07]);
 export async function buildCallParticipantNodes(deps, devices, callKey) {
     await deps.sessionResolver.ensureSessionsBatch(devices);
@@ -146,12 +147,9 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
     // Strict child node order required by WhatsApp signaling server (prevents ACK error 439):
     // privacy -> audio(8000) -> audio(16000) -> net -> capability -> destination -> encopt -> device-identity -> video
     offerContent.push({ tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined }, { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined });
+    if (isVideo) offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
     offerContent.push({ tag: 'net', attrs: { medium: '3' }, content: undefined });
-    offerContent.push({
-        tag: 'capability',
-        attrs: { ver: '1' },
-        content: CAPABILITY_OFFER
-    });
+    offerContent.push({ tag: 'capability', attrs: { ver: '1' }, content: isVideo ? CAPABILITY_VIDEO_OFFER : CAPABILITY_OFFER });
     offerContent.push({ tag: 'destination', attrs: {}, content: destinations });
     offerContent.push({
         tag: 'encopt',
@@ -163,19 +161,6 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
             tag: 'device-identity',
             attrs: {},
             content: creds.signedIdentity
-        });
-    }
-    if (isVideo) {
-        offerContent.push({
-            tag: 'video',
-            attrs: {
-                enc: 'h.264',
-                dec: 'H264',
-                screen_width: '1920',
-                screen_height: '1080',
-                device_orientation: '0'
-            },
-            content: undefined
         });
     }
     const stanza = {
@@ -200,41 +185,61 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
     });
     return stanza;
 }
+const deviceJidOf = (jid) => /:\d+@/.test(jid) ? jid : jid.replace('@', ':0@');
 export async function buildGroupOfferStanza(deps, stores, callId, callKey, groupJid, participantJids, isVideo, logger) {
     const log = logger ?? createNoopLogger();
     const creds = deps.authClient.getCurrentCredentials();
     const callCreator = creds?.meLid || creds?.meJid || '';
-    const synced = await deps.signalDeviceSync.syncDeviceList(participantJids);
-    const devices = synced.flatMap((entry) => entry.deviceJids);
-    if (devices.length === 0) {
-        throw new Error('no device sessions to encrypt the group call offer');
-    }
-    const { nodes: destinations, shouldIncludeDeviceIdentity } = await buildCallParticipantNodes(deps, devices, callKey);
+    if (!callCreator) throw new Error('group call offer has no own jid');
+    const selfBase = toUserJid(callCreator);
+    const mapped = await deps.signalDeviceSync.queryLidsByPhoneJids(participantJids).catch(() => []);
+    const accounts = [];
+    participantJids.forEach((jid, i) => {
+        const account = toUserJid(mapped[i]?.lidJid || jid);
+        if (account !== selfBase && !accounts.includes(account)) accounts.push(account);
+    });
+    if (!accounts.length) throw new Error('group call has no participant to ring');
+    const synced = await deps.signalDeviceSync.syncDeviceList(accounts);
+    const userNode = (account, devices, capability) => ({
+        tag: 'user', attrs: { jid: account },
+        content: [...new Set(devices.map(deviceJidOf))].slice(0, 5).map((jid) => ({
+            tag: 'device', attrs: { jid },
+            content: capability ? [{ tag: 'capability', attrs: { ver: '1' }, content: capability }] : undefined
+        }))
+    });
+    const users = [userNode(selfBase, [callCreator], isVideo ? CAPABILITY_VIDEO_OFFER : CAPABILITY_OFFER)];
+    accounts.forEach((account, i) => {
+        let devices = (synced[i]?.deviceJids || []).filter((d) => toUserJid(d) === account);
+        if (!devices.length) devices = [account];
+        devices.sort((a, b) => (/:0@/.test(b) ? 1 : 0) - (/:0@/.test(a) ? 1 : 0));
+        users.push(userNode(account, devices));
+    });
     const offerContent = [
         { tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined },
-        { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined },
-        { tag: 'net', attrs: { medium: '3' }, content: undefined },
-        { tag: 'capability', attrs: { ver: '1' }, content: CAPABILITY_OFFER },
-        { tag: 'destination', attrs: {}, content: destinations },
-        { tag: 'encopt', attrs: { keygen: '2' }, content: undefined }
+        { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined }
     ];
-    if (shouldIncludeDeviceIdentity && creds?.signedIdentity) {
-        offerContent.push({ tag: 'device-identity', attrs: {}, content: creds.signedIdentity });
-    }
-    if (isVideo) {
-        offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
-    }
-    const stanza = {
-        tag: 'call',
-        attrs: { to: `${callId}@call`, id: generateCallStanzaId() },
-        content: [{
-            tag: 'offer',
-            attrs: { 'call-id': callId, 'call-creator': callCreator, 'group-jid': groupJid, joinable: '1', type: 'group' },
-            content: offerContent
-        }]
+    if (isVideo) offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
+    offerContent.push({ tag: 'net', attrs: { medium: '3' }, content: undefined });
+    offerContent.push({ tag: 'group_info', attrs: {}, content: users });
+    log.debug('[DIAG] group offer stanza', { groupJid, participantCount: accounts.length, isVideo });
+    return {
+        tag: 'call', attrs: { to: `${callId}@call`, id: generateCallStanzaId() },
+        content: [{ tag: 'offer', attrs: { 'call-id': callId, 'call-creator': callCreator, 'group-jid': groupJid }, content: offerContent }]
     };
-    log.debug('[DIAG] group offer stanza', { groupJid, participantCount: participantJids.length, deviceCount: devices.length });
-    return stanza;
+}
+export async function buildEncRekeyStanza(deps, callId, callCreator, transactionId, peerDeviceJid, callKey) {
+    const { nodes, shouldIncludeDeviceIdentity } = await buildCallParticipantNodes(deps, [peerDeviceJid], callKey);
+    const encNode = nodes[0]?.content?.[0];
+    if (!encNode) throw new Error('call key was not encrypted for rekey');
+    const content = [{ tag: 'encopt', attrs: { keygen: '2' }, content: undefined }, encNode];
+    const creds = deps.authClient.getCurrentCredentials();
+    if (shouldIncludeDeviceIdentity && creds?.signedIdentity) content.push({ tag: 'device-identity', attrs: {}, content: creds.signedIdentity });
+    return { tag: 'call', attrs: { to: peerDeviceJid, id: generateCallStanzaId() },
+        content: [{ tag: 'enc_rekey', attrs: { 'call-id': callId, 'call-creator': callCreator, 'transaction-id': String(transactionId) }, content }] };
+}
+export function buildHeartbeatStanza(callId, callCreator) {
+    return { tag: 'call', attrs: { to: `${callId}@call`, id: generateCallStanzaId() },
+        content: [{ tag: 'heartbeat', attrs: { 'call-id': callId, 'call-creator': callCreator } }] };
 }
 export async function buildAcceptStanza(deps, callId, callKey, peerJid, callCreator, isVideo) {
     await deps.messageDispatch.syncSignalSession(callCreator);

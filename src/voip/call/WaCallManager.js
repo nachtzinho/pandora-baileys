@@ -270,6 +270,14 @@ export class WaCallManager extends EventEmitter {
             return;
         await session.handleCallTransport(node);
     }
+    async handleCallGroupUpdate(node, peerJid) {
+        const session = this.resolveSessionFromNode(node) || this.resolveSessionForOfferAck(node);
+        if (session) await session.handleCallGroupUpdate(node, peerJid);
+    }
+    async handleCallEncRekey(node, peerJid) {
+        const session = this.resolveSessionFromNode(node);
+        if (session) await session.handleCallEncRekey(node, peerJid);
+    }
     async handleCallAck(node) {
         const session = this.resolveSessionForOfferAck(node);
         if (!session)

@@ -579,6 +579,7 @@ export default class Voip {
             ...(first.kind === 'video' ? { videoSource: first.source } : {}),
             durationMs: 0,
             videoConfig,
+            ackTimeoutMs: options.ackTimeoutMs,
         }));
     }
     async callGroup(groupJid, participants, media, resolution, options = {}) {
@@ -592,6 +593,7 @@ export default class Voip {
             ...(first.kind === 'video' ? { videoSource: first.source } : {}),
             durationMs: 0,
             videoConfig,
+            ackTimeoutMs: options.ackTimeoutMs,
         }));
     }
     async accept(callId, media, resolution, options = {}) {
