@@ -5,7 +5,7 @@ import { PreNegotiatedDataChannel } from './datachannel/pre-negotiated.js';
 import { createNoopLogger } from '../shim/core.js';
 import { toError } from '../shim/util.js';
 import { TEXT_ENCODER, toArrayBuffer } from '../bytes.js';
-import { buildAllocateForRelay, buildBindingRequest, buildRelayBindingSuccess, buildWhatsAppPing, createWasmStreamDescriptors, parseStunResponse } from './stun.js';
+import { buildAllocateForRelay, buildBindingRequest, buildRelayBindingSuccess, buildSenderSubscriptions, buildWhatsAppPing, createWasmStreamDescriptors, parseStunResponse } from './stun.js';
 import { randomBytes } from 'node:crypto';
 import { PayloadType } from '../types.js';
 
@@ -48,7 +48,8 @@ export class WaManualRelay extends EventEmitter {
   videoSsrc = 0;
   subscriptionSsrc = 0;
   streamSsrcs = null;
-  rxStun = { bindReq: 0, bindAnswered: 0, allocOk: 0, allocErr: 0, pong: 0, other: 0 };
+  rxStun = { bindReq: 0, bindAnswered: 0, bindSent: 0, allocOk: 0, allocErr: 0, pong: 0, other: 0 };
+  subscriptionSsrcs = [];
   configuring = false;
   globalBuffer = [];
   globalBufferedBytes = 0;
@@ -94,6 +95,24 @@ export class WaManualRelay extends EventEmitter {
     });
   }
 
+  setSubscriptionSsrcs(ssrcs) {
+    this.subscriptionSsrcs = [...new Set((ssrcs || []).map((v) => v >>> 0).filter(Boolean))];
+    if (this.subscriptionSsrcs.length) this.subscriptionSsrc = this.subscriptionSsrcs[0];
+  }
+  getConnectedRelayKeys() {
+    const keys = [];
+    for (const [, conn] of this.connections) if (conn.state === ConnectionState.Open) keys.push(conn.relayInfo.ip);
+    return keys;
+  }
+  sendBindingRequests() {
+    for (const [, conn] of this.connections) {
+      if (conn.state !== ConnectionState.Open || !conn.dataChannel) continue;
+      const relayInfo = conn.relayInfo;
+      const username = TEXT_ENCODER.encode(`${relayInfo.authToken || relayInfo.token || ''}:${conn.localUfrag}`);
+      const subs = this.subscriptionSsrc ? buildSenderSubscriptions(this.subscriptionSsrc) : undefined;
+      try { this.sendToChannel(conn, toArrayBuffer(buildBindingRequest(username, TEXT_ENCODER.encode(relayInfo.key || ''), subs, { iceRole: 'controlling' }))); this.rxStun.bindSent++; } catch {}
+    }
+  }
   makeConnectionId(ip, port, authTokenId) {
     const base = ip.includes(':') ? `[${ip}]:${port}` : `${ip}:${port}`;
     return authTokenId ? `${base}#${authTokenId}` : base;
@@ -346,6 +365,7 @@ export class WaManualRelay extends EventEmitter {
         this.startKeepalive(conn);
         if (CONFIG.ICE_CONSENT_REFRESH_ENABLED) this.startIceConsentRefresh(socket, relayInfo, conn);
         this.sendStunAllocateOnOpen(conn, relayInfo);
+        this.sendBindingRequests();
         this.sendToChannel(conn, toArrayBuffer(buildWhatsAppPing()));
         this.stats.connected++;
         this.emit('relay_connected', { ip: relayInfo.ip, port: relayInfo.port });
@@ -394,6 +414,7 @@ export class WaManualRelay extends EventEmitter {
     for (const [, conn] of this.connections) {
       if (conn.state === ConnectionState.Open && conn.dataChannel) {
         this.sendStunAllocateOnOpen(conn, conn.relayInfo);
+        this.sendBindingRequests();
         this.logger.debug('manual relay subscriptions resent', { connectionId: conn.relayInfo.id });
       }
     }
@@ -451,6 +472,7 @@ export class WaManualRelay extends EventEmitter {
       ? [...this.streamSsrcs]
       : [this.audioSsrc, 0, 0, this.videoSsrc || 0, 0, 0, 0, 0, 0];
     streamSsrcs[0] = this.audioSsrc;
+    if (this.subscriptionSsrc) streamSsrcs[3] = this.subscriptionSsrc;
     const descriptors = createWasmStreamDescriptors(streamSsrcs);
     const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
