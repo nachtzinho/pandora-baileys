@@ -8,7 +8,7 @@
 
 Sem navegador, sem Puppeteer e sem dependências externas.
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.9-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.1.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)
@@ -39,7 +39,7 @@ Ela foi pensada para quem faz bot:
 - 👥 **Grupos, comunidades e canais** — criar, administrar, convidar, aprovar entrada, seguir canal manualmente, reagir em postagem.
 - 🟢 **Status completo** — postar texto/foto/vídeo/áudio, status de grupo, apagar, reagir e marcar como visto.
 - 💾 **Sessão do seu jeito** — pasta de arquivos, arquivo único, SQLite, MongoDB ou Keyv.
-- ⚡ **459 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
+- ⚡ **460 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
 - 🔕 **Nada automático escondido** — sem banner, sem seguir canal sozinha, sem reagir sozinha, sem enviar sua mídia para servidor de terceiro e sem chamada externa automática. A biblioteca só fala com o WhatsApp quando o seu código manda.
 
 > ⚠️ **Projeto não oficial.** Não é afiliado ao WhatsApp nem à Meta. Use por sua conta e risco, de preferência testando primeiro num número secundário. Automação pode violar os Termos de Serviço do WhatsApp e resultar em banimento do número.
@@ -325,6 +325,21 @@ await new Poll(sock)
     .send(jid)
 ```
 
+## Mensagens agendadas
+
+Agenda texto ou mídia pra enviar depois, com lista e cancelamento. Sem loja
+persistente, a fila vive na memória do processo; passando
+`scheduledMessageStore: { load, save }` na configuração, ela volta ao reiniciar.
+
+```js
+const agendada = await sock.sendMessage(jid, { text: 'boa noite 🌙' }, {
+  scheduledTimestamp: Date.now() + 60_000 // Date, segundos Unix ou ms
+})
+sock.scheduledMessages.list('scheduled')
+await sock.unscheduleMessage(agendada.id) // cancela antes de enviar
+sock.ev.on('scheduled-message.update', e => console.log(e.id, e.status))
+```
+
 ## Motor de comandos
 
 Se o seu bot tem muitos comandos, a biblioteca já traz um motor pronto: prefixo, aliases, cooldown por usuário, permissões (dono/admin/grupo) e menu gerado sozinho. Você registra os comandos e ele escuta as mensagens por você.
@@ -562,7 +577,7 @@ O [exemplo completo](#exemplo-completo-um-bot-funcionando) já faz o básico dis
 
 ```
 src/
-  index.js       → makeWASocket + 459 exports
+  index.js       → makeWASocket + 460 exports
   defaults.js    → configuração padrão
   socket/        → conexão, envio, conversas, grupos, canais, comunidades
   foundation/    → builders, respostas ricas, motor de comandos, performance

@@ -47,3 +47,4 @@ export * from './utils/message-processing.js'
 
 export { makeWASocket }
 export default makeWASocket
+export * from './utils/scheduled-messages.js'

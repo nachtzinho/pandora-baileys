@@ -23,6 +23,7 @@ import { sendStickerAudio } from '../utils/sticker-audio.js'
 import { sendStickerReact } from '../utils/sticker-react.js'
 import { createViewOnceCache, decryptViewOnce, extractViewOnceMedia, isViewOnceMessage } from '../utils/view-once.js'
 import { createAutoStatusHandler, isStatusMessage, markStatusSeen, reactToStatus } from '../utils/status.js'
+import { createScheduledMessageManager } from '../utils/scheduled-messages.js'
 
 const ALL_BUILDERS = [Button, Interactive, Carousel, Album, Poll, Payment, Order, Event, StickerPack, VerticalAlbum, GridImage, VideoGrid, A2UI]
 
@@ -46,11 +47,27 @@ export const makeMessageBuilderSocket = (config) => {
 
     const result = extendSocket(sock)
 
+    result.scheduledMessages = createScheduledMessageManager({
+        store: config.scheduledMessageStore,
+        send: (jid, content, options) => result.sendMessage(jid, content, options),
+        onUpdate: entry => result.ev?.emit?.('scheduled-message.update', entry)
+    })
+    result.scheduleMessage = (jid, content, scheduledTimestamp, options = {}) =>
+        result.scheduledMessages.schedule(jid, content, scheduledTimestamp, options)
+    result.unscheduleMessage = id => result.scheduledMessages.cancel(id)
+    if (config.scheduledMessageStore) void result.scheduledMessages.restore().catch(() => {})
+
     // Attach all plugin shortcuts (sendText, sendImage, sendPoll, etc.)
     for (const [name, factory] of Object.entries(PLUGINS)) result[name] = factory(result, config)
 
     // ─── Patched sendMessage ───────────────────────────────────────────────────
     result.sendMessage = async (jid, content, options = {}) => {
+        const scheduledTimestamp = options.scheduledTimestamp ?? content?.scheduledTimestamp
+        if (scheduledTimestamp !== undefined && !options._scheduledDispatch) {
+            const { scheduledTimestamp: _a, ...cleanOptions } = options
+            const { scheduledTimestamp: _b, ...cleanContent } = content || {}
+            return result.scheduledMessages.schedule(jid, cleanContent, scheduledTimestamp, { ...cleanOptions, _scheduledDispatch: true })
+        }
         if (!options.relay) {
             options.relay = async (message, relayOptions) =>
                 result.relayMessage(jid, message, relayOptions)
