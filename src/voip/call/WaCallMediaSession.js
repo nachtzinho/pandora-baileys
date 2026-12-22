@@ -553,6 +553,8 @@ export class WaCallMediaSession {
             const err = new Error(`Call offer rejected by WhatsApp server (ACK error ${error})`);
             err.callId = this.info.callId;
             err.ackError = error;
+            this.info.offerAckError = String(error);
+            this.delegate.emitOfferAck?.(this.info, { ok: false, error: err });
             this.delegate.emitError?.(err);
             if (!this.info.isEnded) {
                 this.info.applyTransition({ type: 'terminated', reason: EndCallReason.Failed });
@@ -563,6 +565,10 @@ export class WaCallMediaSession {
             return;
         }
         const { relays, participantJids, uuid, selfPid, peerPid, hbhKey } = parseRelayFromAck(node);
+        this.info.offerAckAt = Date.now();
+        this.info.offerAckError = null;
+        this.delegate.emitOfferAck?.(this.info, { ok: true, relayCount: relays.length, participantCount: participantJids.length });
+        this.delegate.emitState?.(this.info);
         if (relays.length > 0) {
             this.info.relayData = {
                 endpoints: relays,

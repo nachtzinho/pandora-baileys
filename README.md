@@ -8,7 +8,7 @@
 
 Sem navegador, sem Puppeteer e sem dependências externas.
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.8-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.9-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)

@@ -46,17 +46,37 @@ export class WaCallManager extends EventEmitter {
             const offerStanza = isGroup
                 ? await buildGroupOfferStanza(this.deps, this.stores, callId, callKey, options.groupJid, options.participants, options.isVideo ?? false, this.logger.child({ component: 'signaling' }))
                 : await buildOfferStanza(this.deps, this.stores, callId, callKey, peerJid, options.isVideo ?? false, this.logger.child({ component: 'signaling' }));
+            const confirmOffer = options.confirmOffer ?? isGroup;
+            const ackWait = confirmOffer ? this.waitOfferAck(session, options.ackTimeoutMs ?? 15_000) : null;
             await this.deps.lowLevelCoordinator.sendNode(offerStanza);
+            info.applyTransition({ type: 'offer_sent' });
+            this.emitState(info);
+            if (ackWait) await ackWait;
         }
         catch (err) {
             session.cleanup();
             this.calls.delete(callId);
             throw err;
         }
-        info.applyTransition({ type: 'offer_sent' });
-        this.emitState(info);
-        this.logger.debug('outgoing offer sent', { callId, peerJid });
+        this.logger.debug('outgoing offer sent', { callId, peerJid, offerAckAt: info.offerAckAt || null });
         return callId;
+    }
+    waitOfferAck(session, timeoutMs) {
+        if (session.info.offerAckAt) return Promise.resolve(session.info);
+        return new Promise((resolve, reject) => {
+            const done = (fn, val) => { clearTimeout(timer); session.offerAckWaiters?.delete(waiter); fn(val); };
+            const waiter = {
+                ok: () => done(resolve, session.info),
+                fail: (err) => done(reject, err),
+            };
+            const timer = setTimeout(() => {
+                const err = new Error(`Call offer not confirmed by WhatsApp server (no ACK in ${Math.round(timeoutMs / 1000)}s)`);
+                err.code = 'CALL_OFFER_ACK_TIMEOUT';
+                done(reject, err);
+            }, timeoutMs);
+            timer.unref?.();
+            (session.offerAckWaiters ??= new Set()).add(waiter);
+        });
     }
     async acceptCall(callId) {
         const session = this.getSessionOrThrow(callId);
@@ -347,6 +367,12 @@ export class WaCallManager extends EventEmitter {
                 emitState: (call) => this.emitState(call),
                 emitIncoming: (call) => this.emit('call_incoming', call),
                 emitEnded: (call) => this.emit('call_ended', call),
+                emitError: (err) => this.emit('call_error', err),
+                emitOfferAck: (call, ack) => {
+                    this.emit('call_offer_ack', call, ack);
+                    const s = this.calls.get(call.callId);
+                    for (const w of [...(s?.offerAckWaiters || [])]) ack.ok ? w.ok() : w.fail(ack.error);
+                },
                 emitInboundAudio: (call, pcm) => this.emit('call_inbound_audio', call, pcm),
                 emitPeerMute: (call, muted) => this.emit('call_peer_mute', call, muted),
                 emitHandRaise: (call, participantJid, raised) => this.emit('call_hand_raise', call, participantJid, raised),

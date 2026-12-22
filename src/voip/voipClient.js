@@ -51,6 +51,8 @@ export class ActiveCall extends EventEmitter {
     #endTimer = null;
     #ended = false;
     #connectedEmitted = false;
+    #participants = new Set();
+    lastState = null;
     constructor(coordinator, callId, durationMs) {
         super();
         this.callId = callId;
@@ -62,13 +64,33 @@ export class ActiveCall extends EventEmitter {
     _onState(call) {
         if (call.callId !== this.callId)
             return;
+        const participantJids = call.relayData?.participantJids || [];
+        const users = new Set(participantJids.map((j) => String(j).split(':')[0]).filter((j) => j && !j.endsWith('@call')));
+        const before = this.#participants.size;
+        for (const u of users) this.#participants.add(u);
+        this.lastState = {
+            state: call.stateData?.state,
+            isActive: !!call.isActive,
+            isRinging: !!call.isRinging,
+            groupJid: call.groupJid || null,
+            participants: this.#participants.size,
+            offerAckAt: call.offerAckAt || null,
+            offerAckError: call.offerAckError || null,
+        };
+        this.emit('state', this.lastState);
+        if (this.#participants.size > before)
+            this.emit('participant_joined', { count: this.#participants.size, participants: [...this.#participants] });
         if (call.isRinging)
             this.emit('ringing');
         if (call.isActive && !this.#connectedEmitted) {
             this.#connectedEmitted = true;
+            if (!this.#participants.size) this.#participants.add('peer');
+            this.emit('participant_joined', { count: this.#participants.size, participants: [...this.#participants] });
             this.emit('connected');
         }
     }
+    get participants() { return this.#participants.size; }
+    get confirmed() { return !!this.#coordinator.getCall?.(this.callId)?.offerAckAt; }
     _onEnded(call) {
         if (call.callId !== this.callId)
             return;
@@ -238,6 +260,8 @@ export class VoipClient {
             call._onError(err);
         };
         coordinator.on('call_state', onState);
+        const onAck = (info, ack) => { if (info?.callId === callId) call.emit('offer_ack', ack); };
+        coordinator.on('call_offer_ack', onAck);
         coordinator.on('call_ended', onEnded);
         coordinator.on('call_error', onError);
         const forwarded = [
@@ -261,6 +285,7 @@ export class VoipClient {
             for (const [source, listener] of forwarded)
                 coordinator.off(source, listener);
             coordinator.off('call_state', onState);
+            coordinator.off('call_offer_ack', onAck);
             coordinator.off('call_ended', onEnded);
             coordinator.off('call_error', onError);
             if (this.#activeCalls.get(callId) === call)

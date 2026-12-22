@@ -188,6 +188,11 @@ class VoipCall extends EventEmitter {
     #startVideoOnFirst;
     #videoDown = false;
     #silenced = false;
+    #connected = false;
+    #participants = 0;
+    #lastActivityAt = Date.now();
+    #currentItem = null;
+    #itemEndsAt = 0;
     _itemTimer = null;
     constructor(items, onRelease, opts = {}) {
         super();
@@ -206,8 +211,14 @@ class VoipCall extends EventEmitter {
     async _attach(activeCall) {
         this.#activeCall = activeCall;
         this.#coordinator = activeCall.coordinator;
-        activeCall.on('ringing', () => this.emit('ringing'));
+        activeCall.on('ringing', () => { if (String(this.#target || '').endsWith('@g.us')) this.touch(); this.emit('ringing'); });
+        activeCall.on('state', (s) => { this.#participants = Math.max(this.#participants, s?.participants || 0); if (s?.isActive || s?.offerAckAt) this.touch(); this.emit('state', s); });
+        activeCall.on('participant_joined', (p) => { this.#participants = Math.max(this.#participants, p?.count || 1); this.touch(); this.emit('participant_joined', p); });
+        activeCall.on('offer_ack', (ack) => { this.touch(); this.emit('offer_ack', ack); });
         activeCall.on('connected', () => {
+            this.#connected = true;
+            this.#participants = Math.max(this.#participants, 1);
+            this.touch();
             this.emit('connected');
             this._advance().catch((err) => this.emit('error', err));
         });
@@ -225,7 +236,7 @@ class VoipCall extends EventEmitter {
             this._advance().catch((err) => this.emit('error', err));
         }
         for (const ev of ['peer_mute', 'hand_raise', 'reaction', 'screen_share', 'peer_video', 'inbound_audio', 'inbound_video', 'audio_finished']) {
-            activeCall.on(ev, (...args) => this.emit(ev, ...args));
+            activeCall.on(ev, (...args) => { this.touch(); this.emit(ev, ...args); });
         }
     }
     get callId() {
@@ -234,6 +245,14 @@ class VoipCall extends EventEmitter {
     get target() {
         return this.#target;
     }
+    get connected() { return this.#connected || !!this.#activeCall?.connected; }
+    get ended() { return this.#ended; }
+    get participants() { return Math.max(this.#participants, this.#activeCall?.participants || 0); }
+    get confirmed() { return !!this.#activeCall?.confirmed; }
+    get lastActivityAt() { return this.#lastActivityAt; }
+    get currentItem() { return this.#currentItem; }
+    get itemEndsAt() { return this.#itemEndsAt; }
+    touch() { this.#lastActivityAt = Date.now(); }
     mute(value = true) {
         return this.#activeCall?.setMute(value);
     }
@@ -288,6 +307,8 @@ class VoipCall extends EventEmitter {
                 next = this.#items[0];
             }
             else {
+                this.#currentItem = null;
+                this.#itemEndsAt = 0;
                 this.emit('playlist_ended');
                 if (this.#autoEndCall) {
                     this.end().catch((err) => this.emit('error', err));
@@ -337,6 +358,9 @@ class VoipCall extends EventEmitter {
                 }
             }
         }
+        this.#currentItem = next;
+        this.#itemEndsAt = next.durationMs ? Date.now() + next.durationMs : 0;
+        this.touch();
         this.emit('item', { index: this.#index, kind: next.kind, source: next.source });
         this.#onItemAdvance?.(next);
         if ((next.kind !== 'video' || next.autoAdvance) && next.durationMs) {
@@ -563,25 +587,36 @@ export default class Voip {
             const videoConfig = resolveVideoConfig(resolution, { width: first.sourceWidth, height: first.sourceHeight });
             const client = this.#getClient();
             await client.connect();
-            const safetyTimer = { handle: null };
-            const scheduleSafety = (ms) => {
-                if (safetyTimer.handle)
-                    clearTimeout(safetyTimer.handle);
-                safetyTimer.handle = setTimeout(() => {
-                    call.emit('error', new Error('Safety timeout — call never reached ended/error.'));
+            const idleTimeoutMs = options.idleTimeoutMs ?? options.safetyTimeoutMs ?? 105_000;
+            const keepAlive = options.keepAlive ?? (String(targetJid).endsWith('@g.us') && options.autoEndCall === false);
+            let watchdog = null;
+            let lastRenewEmit = 0;
+            const stopWatchdog = () => { if (watchdog) clearInterval(watchdog); watchdog = null; };
+            const startWatchdog = () => {
+                if (!idleTimeoutMs || idleTimeoutMs <= 0) return;
+                const checkMs = Math.max(250, Math.min(15_000, Math.floor(idleTimeoutMs / 4)));
+                watchdog = setInterval(() => {
+                    if (call.ended) { stopWatchdog(); return; }
+                    const now = Date.now();
+                    const itemPlaying = !!call.currentItem && (!call.itemEndsAt || now < call.itemEndsAt + 60_000);
+                    const alive = keepAlive || call.connected || call.participants > 0 || itemPlaying || (now - call.lastActivityAt < idleTimeoutMs);
+                    if (alive) {
+                        if (now - lastRenewEmit >= 60_000) {
+                            lastRenewEmit = now;
+                            call.emit('safety_renewed', { keepAlive, connected: call.connected, participants: call.participants, itemPlaying });
+                        }
+                        return;
+                    }
+                    stopWatchdog();
+                    call.emit('error', new Error('Safety timeout — call idle with no participant, music or activity.'));
                     try { call.hangup()?.catch?.(() => {}); } catch {}
                     call._finish('safety-timeout');
                     this.#calls.delete(call);
-                }, ms);
-            };
-            const rescheduleSafetyForItem = (item) => {
-                const windowMs = item?.kind === 'video'
-                    ? 10 * 60_000
-                    : Math.max(item?.durationMs ?? 120_000, 45_000) + 60_000;
-                scheduleSafety(windowMs);
+                }, checkMs);
+                watchdog.unref?.();
             };
             const call = new VoipCall(items, () => {
-                if (safetyTimer.handle) clearTimeout(safetyTimer.handle);
+                stopWatchdog();
                 this.#calls.delete(call);
             }, {
                 autoEndCall: options.autoEndCall,
@@ -589,25 +624,19 @@ export default class Voip {
                 autoDowngrade: options.autoDowngrade,
                 startVideoOnFirst: options.startVideoOnFirst,
                 target: targetJid,
-                onItemAdvance: rescheduleSafetyForItem,
+                onItemAdvance: () => call.touch(),
             });
             this.#calls.add(call);
             releaseReservation();
-            scheduleSafety(105_000);
+            startWatchdog();
             let activeCall;
             try {
                 activeCall = await begin(client, first, videoConfig);
             }
             catch (err) {
-                clearTimeout(safetyTimer.handle);
+                stopWatchdog();
                 call._finish('failed');
                 throw err;
-            }
-            if (activeCall.ended) {
-                clearTimeout(safetyTimer.handle);
-            } else {
-                activeCall.once('ended', () => clearTimeout(safetyTimer.handle));
-                activeCall.once('error', () => clearTimeout(safetyTimer.handle));
             }
             await call._attach(activeCall);
             return call;
