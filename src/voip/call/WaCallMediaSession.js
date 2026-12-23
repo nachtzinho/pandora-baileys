@@ -4,12 +4,13 @@ import { toError, uint8TimingSafeEqual } from '../shim/util.js';
 import { concatBytes, EMPTY_BYTES, readUInt32BE, toArrayBuffer } from '../bytes.js';
 import { derivePerJidSrtpKey, generateCallKey } from '../crypto/encryption.js';
 import { SrtpSession } from '../crypto/srtp.js';
+import { HbhSrtpContext, SframeContext } from '../crypto/group-media.js';
 import { SrtcpSendContext } from '../crypto/rtcp.js';
 import { generateSecureSsrc } from '../crypto/ssrc.js';
 import { WaAppDataStream } from '../app-data/WaAppDataStream.js';
 import { buildScreenShareStanza, parseScreenShareNode, WA_SCREEN_SHARE_STATE } from '../signaling/screen-share.js';
 import { MLowCodec } from '../media/mlow-codec.js';
-import { RtpSession, RtpPacket, VideoRtpStream, VideoMediaFrameInfo, videoRtpDurationSamples } from '../media/rtp.js';
+import { RtpSession, RtpPacket, RtpHeader, VideoRtpStream, VideoMediaFrameInfo, videoRtpDurationSamples } from '../media/rtp.js';
 import { auHasIDR, buildAccessUnitPayload, packageH264NALU, H264AccessUnitAssembler, splitAnnexB, DROP_NAL_TYPES } from '../media/h264.js';
 import { buildSenderReportWithSdes, generateWhatsappRtcpCname } from '../media/rtcp.js';
 import { WaAudioEngine } from '../media/WaAudioEngine.js';
@@ -109,6 +110,40 @@ export class WaCallMediaSession {
     inboundRtpCount = 0;
     inboundFirstPt = -1;
     groupVideoAnnounced = false;
+    hbhCtx = null;
+    sframeCtx = null;
+    hbhTxCount = 0;
+    hbhRxOk = 0;
+    hbhRxFail = 0;
+    sframeRxOk = 0;
+    initGroupMedia() {
+        if (!this.info.groupJid) return;
+        const hbhKey = this.info.relayData?.hbhKey;
+        if (hbhKey && !this.hbhCtx) { const ctx = new HbhSrtpContext(hbhKey); if (ctx.ok) this.hbhCtx = ctx; }
+        const callKey = this.info.encryptionKey;
+        if (callKey && this.srtpSendJid) {
+            if (!this.sframeCtx || this.sframeCtx.callKey !== callKey || this.sframeCtx.selfId !== this.srtpSendJid)
+                this.sframeCtx = new SframeContext(callKey, this.srtpSendJid);
+        }
+    }
+    groupMediaReady() { this.initGroupMedia(); return !!(this.info.groupJid && this.hbhCtx && this.sframeCtx); }
+    protectGroupPacket(rtpPacket) {
+        const headerSize = rtpPacket.header.size();
+        const plain = new Uint8Array(headerSize + rtpPacket.payload.length);
+        rtpPacket.header.encode(plain); plain.set(rtpPacket.payload, headerSize);
+        this.hbhTxCount++;
+        return this.hbhCtx.protect(plain, headerSize);
+    }
+    peerSenderIds() {
+        const ids = new Set();
+        const add = (jid) => { if (!jid) return; ids.add(jid); const base = toUserJid(jid); ids.add(base); ids.add(base.replace('@', ':0@')); };
+        add(this.srtpRecvJid); add(this.acceptedByJid);
+        for (const d of this.groupJoinedDevices) add(d);
+        for (const u of (this.info.groupParticipants || [])) { add(u.jid); for (const d of (u.devices || [])) add(d); }
+        for (const jid of (this.info.relayData?.participantJids || [])) add(jid);
+        const selfBase = this.srtpSendJid ? toUserJid(this.srtpSendJid) : '';
+        return [...ids].filter((id) => toUserJid(id) !== selfBase);
+    }
     constructor(options) {
         this.deps = options.deps;
         this.logger = options.logger;
@@ -559,6 +594,7 @@ export class WaCallMediaSession {
                 ...this.info.relayData,
                 endpoints: relays
             };
+            this.initGroupMedia();
             await this.connectRelays(relays);
         }
     }
@@ -1355,7 +1391,9 @@ export class WaCallMediaSession {
             for (let i = 0; i < allChunks.length; i++) {
                 const isLast = i === allChunks.length - 1;
                 const header = this.videoRtpStream.nextPacket(isLast, mediaFrameInfo);
-                const srtpData = this.videoSrtpSession.protect(new RtpPacket(header, allChunks[i]));
+                const srtpData = this.groupMediaReady()
+                    ? this.protectGroupPacket(new RtpPacket(header, this.sframeCtx.seal(allChunks[i])))
+                    : this.videoSrtpSession.protect(new RtpPacket(header, allChunks[i]));
                 this.sctpRelay.broadcast(toArrayBuffer(srtpData));
                 this.videoOctetsSent = (this.videoOctetsSent + allChunks[i].length) >>> 0;
             }
@@ -1488,7 +1526,11 @@ export class WaCallMediaSession {
             if (!this.firstPacketSent) {
                 this.firstPacketSent = true;
             }
-            const srtpData = this.srtpSession.protect(rtpPacket);
+            let srtpData;
+            if (this.groupMediaReady()) {
+                rtpPacket.payload = this.sframeCtx.seal(rtpPacket.payload);
+                srtpData = this.protectGroupPacket(rtpPacket);
+            } else srtpData = this.srtpSession.protect(rtpPacket);
             this.sctpRelay.broadcast(toArrayBuffer(srtpData));
             this.audioSendCount++;
             this.audioOctetsSent = (this.audioOctetsSent + rtpPayload.length) >>> 0;
@@ -1726,7 +1768,16 @@ export class WaCallMediaSession {
             }
         }
         try {
-            const rtpPacket = this.srtpSession.unprotect(data);
+            let rtpPacket;
+            if (this.groupMediaReady()) {
+                const header = RtpPacketHeader(data);
+                const opened = this.hbhCtx.unprotect(data, header.size);
+                if (!opened) { this.hbhRxFail++; throw new Error('hbh auth failed'); }
+                this.hbhRxOk++;
+                const plain = this.sframeCtx.open(opened, this.peerSenderIds());
+                if (plain) this.sframeRxOk++;
+                rtpPacket = { header: header.parsed, payload: plain || opened };
+            } else rtpPacket = this.srtpSession.unprotect(data);
             const opusPayload = rtpPacket.payload;
             this.audioRecvCount++;
             if (opusPayload.length === 0)
@@ -1840,7 +1891,16 @@ export class WaCallMediaSession {
         if (!this.videoSrtpSession || !this.videoAssembler)
             return;
         try {
-            const rtpPacket = this.videoSrtpSession.unprotect(data);
+            let rtpPacket;
+            if (this.groupMediaReady()) {
+                const header = RtpPacketHeader(data);
+                const opened = this.hbhCtx.unprotect(data, header.size);
+                if (!opened) { this.hbhRxFail++; throw new Error('hbh auth failed'); }
+                this.hbhRxOk++;
+                const plain = this.sframeCtx.open(opened, this.peerSenderIds());
+                if (plain) this.sframeRxOk++;
+                rtpPacket = { header: header.parsed, payload: plain || opened };
+            } else rtpPacket = this.videoSrtpSession.unprotect(data);
             const [accessUnit, complete] = this.videoAssembler.push(rtpPacket.header.sequenceNumber, rtpPacket.header.marker, rtpPacket.payload);
             if (complete && accessUnit) {
                 this.delegate.emitInboundVideo?.(this.info, accessUnit);
@@ -1858,7 +1918,7 @@ export class WaCallMediaSession {
     }
     diagnostics() {
         const relay = this.sctpRelay.getDiagnostics?.() || {};
-        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, subs:this.peerSsrcs.length, audioSamples:this.audioEngine?.audioBuffer?.length||0, audioPos:this.audioEngine?.audioPosition||0, audioFinished:!!this.audioEngine?.audioFinished, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0, keyEpoch:this.groupKeyEpoch, sendDev:(this.srtpSendJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), recvDev:(this.srtpRecvJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), inboundRtp:this.inboundRtpCount, inboundPt:this.inboundFirstPt };
+        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, subs:this.peerSsrcs.length, audioSamples:this.audioEngine?.audioBuffer?.length||0, audioPos:this.audioEngine?.audioPosition||0, audioFinished:!!this.audioEngine?.audioFinished, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0, keyEpoch:this.groupKeyEpoch, sendDev:(this.srtpSendJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), recvDev:(this.srtpRecvJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), inboundRtp:this.inboundRtpCount, inboundPt:this.inboundFirstPt, hbhTx:this.hbhTxCount, hbhRxOk:this.hbhRxOk, hbhRxFail:this.hbhRxFail, sframeRxOk:this.sframeRxOk, hbhReady:!!this.hbhCtx, sframeReady:!!this.sframeCtx };
     }
     async connectRelays(endpoints) {
         this.logger.debug('connecting relays', {
@@ -1946,3 +2006,5 @@ export class WaCallMediaSession {
         this.videoEngine.start();
     }
 }
+
+function RtpPacketHeader(data) { const parsed = RtpHeader.decode(data); return { parsed, size: parsed.size() }; }
