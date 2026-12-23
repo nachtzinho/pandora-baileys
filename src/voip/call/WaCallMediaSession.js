@@ -11,7 +11,7 @@ import { WaAppDataStream } from '../app-data/WaAppDataStream.js';
 import { buildScreenShareStanza, parseScreenShareNode, WA_SCREEN_SHARE_STATE } from '../signaling/screen-share.js';
 import { MLowCodec } from '../media/mlow-codec.js';
 import { RtpSession, RtpPacket, RtpHeader, VideoRtpStream, VideoMediaFrameInfo, videoRtpDurationSamples } from '../media/rtp.js';
-import { auHasIDR, buildAccessUnitPayload, packageH264NALU, H264AccessUnitAssembler, splitAnnexB, DROP_NAL_TYPES } from '../media/h264.js';
+import { auHasIDR, buildAccessUnitPayload, packageH264NALU, packetizeWhatsAppVideoAU, H264AccessUnitAssembler, splitAnnexB, DROP_NAL_TYPES } from '../media/h264.js';
 import { buildSenderReportWithSdes, generateWhatsappRtcpCname } from '../media/rtcp.js';
 import { WaAudioEngine } from '../media/WaAudioEngine.js';
 import { WaVideoEngine } from '../media/WaVideoEngine.js';
@@ -1415,12 +1415,7 @@ export class WaCallMediaSession {
             if (allNalus.length === 0)
                 return;
             // Build the full flat list of RTP chunks for this access unit
-            const allChunks = [];
-            for (const nalu of allNalus) {
-                for (const chunk of packageH264NALU(nalu)) {
-                    allChunks.push(chunk);
-                }
-            }
+            const allChunks = packetizeWhatsAppVideoAU(au);
             for (let i = 0; i < allChunks.length; i++) {
                 const isLast = i === allChunks.length - 1;
                 const header = this.videoRtpStream.nextPacket(isLast, mediaFrameInfo);

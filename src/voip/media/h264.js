@@ -103,6 +103,42 @@ export function buildAccessUnitPayload(au) {
   return out;
 }
 
+export function packetizeWhatsAppVideoAU(au) {
+  const nalus = splitAnnexB(au).filter((n) => n.length > 0 && !DROP_NAL_TYPES.has(n[0] & 0x1f));
+  if (!nalus.length) return [];
+  const spsIdx = nalus.findIndex((n) => (n[0] & 0x1f) === 7);
+  const idrIdx = nalus.findIndex((n) => (n[0] & 0x1f) === 5);
+  if (idrIdx >= 0 && spsIdx >= 0 && spsIdx < idrIdx) {
+    let size = 1;
+    for (const n of nalus) size += 2 + n.length;
+    if (size <= MTU_PAYLOAD_MAX) {
+      const out = new Uint8Array(size);
+      out[0] = Math.max(...nalus.map((n) => n[0] & 0xe0)) | H264_STAP_A_TYPE;
+      let at = 1;
+      for (const n of nalus) { out[at] = n.length >>> 8; out[at + 1] = n.length & 0xff; out.set(n, at + 2); at += 2 + n.length; }
+      return [out];
+    }
+    const parts = [];
+    nalus.slice(spsIdx).forEach((n, i) => { if (i) parts.push(Uint8Array.of(0,0,0,1)); parts.push(n); });
+    const blob = new Uint8Array(parts.reduce((a, x) => a + x.length, 0));
+    let off = 0; for (const x of parts) { blob.set(x, off); off += x.length; }
+    const head = nalus.slice(0, spsIdx).flatMap((n) => packageH264NALU(n));
+    // FU-A even when blob fits: WA keyframe form, typed by SPS header byte
+    const fu = [];
+    const frag = MTU_PAYLOAD_MAX - 2;
+    for (let o = 1; o < blob.length; o += frag) {
+      const end = Math.min(o + frag, blob.length);
+      const pkt = new Uint8Array(2 + end - o);
+      pkt[0] = (blob[0] & 0xe0) | H264_FUA_TYPE;
+      pkt[1] = (blob[0] & 0x1f) | (o === 1 ? 0x80 : 0) | (end === blob.length ? 0x40 : 0);
+      pkt.set(blob.subarray(o, end), 2);
+      fu.push(pkt);
+    }
+    return [...head, ...fu];
+  }
+  return nalus.flatMap((n) => packageH264NALU(n));
+}
+
 const MAX_FU_REASSEMBLY_BYTES = 4 << 20;
 const MAX_ACCESS_UNIT_BYTES = 8 << 20;
 
