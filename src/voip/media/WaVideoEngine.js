@@ -43,7 +43,7 @@ function pickH264Level(width, height, frameRate) {
     if (mbs <= 5120 && mbps <= 216000) return '3.2';
     return '4.0';
 }
-const align16 = (n) => Math.max(16, Math.ceil(n / 16) * 16);
+const alignEven = (n) => Math.max(16, Math.round(n / 2) * 2);
 
 export class WaVideoEngine {
     logger;
@@ -103,8 +103,8 @@ export class WaVideoEngine {
     start() {
         if (!this.sourceKind || this.proc)
             return;
-        const outW = align16(this.width);
-        const outH = align16(this.height);
+        const outW = alignEven(this.width);
+        const outH = alignEven(this.height);
         const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 
         const keyframeIntervalFrames = Math.max(1, Math.round(this.frameRate));
@@ -134,7 +134,7 @@ export class WaVideoEngine {
             '-b:v', `${targetBitrateKbps}k`,
             '-maxrate', `${targetBitrateKbps}k`,
             '-bufsize', `${bufsizeKbps}k`,
-            '-x264-params', `aud=1:repeat-headers=1:keyint=${keyframeIntervalFrames}:min-keyint=${keyframeIntervalFrames}:scenecut=0:rc-lookahead=0:sync-lookahead=0:open-gop=0:ref=1`,
+            '-x264-params', `aud=1:repeat-headers=1:force-cfr=1:keyint=${keyframeIntervalFrames}:min-keyint=${keyframeIntervalFrames}:scenecut=0:rc-lookahead=0:sync-lookahead=0:open-gop=0:ref=1`,
             '-f', 'h264',
             'pipe:1'
         ];

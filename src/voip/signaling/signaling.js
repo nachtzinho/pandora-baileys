@@ -148,7 +148,7 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
     // Strict child node order required by WhatsApp signaling server (prevents ACK error 439):
     // privacy -> audio(8000) -> audio(16000) -> net -> capability -> destination -> encopt -> device-identity -> video
     offerContent.push({ tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined }, { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined });
-    if (isVideo) offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
+    if (isVideo) offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '640', screen_height: '360', device_orientation: '0' }, content: undefined });
     offerContent.push({ tag: 'net', attrs: { medium: '3' }, content: undefined });
     offerContent.push({ tag: 'capability', attrs: { ver: '1' }, content: isVideo ? CAPABILITY_VIDEO_OFFER : CAPABILITY_OFFER });
     offerContent.push({ tag: 'destination', attrs: {}, content: destinations });
@@ -219,7 +219,7 @@ export async function buildGroupOfferStanza(deps, stores, callId, callKey, group
         { tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined },
         { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined }
     ];
-    if (isVideo) offerContent.push(opts.bareVideo ? { tag: 'video', attrs: {}, content: undefined } : { tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
+    if (isVideo) offerContent.push(opts.bareVideo ? { tag: 'video', attrs: {}, content: undefined } : { tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '640', screen_height: '360', device_orientation: '0' }, content: undefined });
     offerContent.push({ tag: 'net', attrs: { medium: '3' }, content: undefined });
     offerContent.push({ tag: 'group_info', attrs: {}, content: users });
     log.debug('[DIAG] group offer stanza', { groupJid, participantCount: accounts.length, isVideo });

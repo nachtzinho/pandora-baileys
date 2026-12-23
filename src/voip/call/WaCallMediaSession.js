@@ -657,6 +657,17 @@ export class WaCallMediaSession {
         this.logger.media('group enc_rekey sent', { callId: this.info.callId, devices: sent, total: devices.length, tx, reason });
         return sent > 0;
     }
+    announceGroupVideo(devs) {
+        if (this.info.mediaType !== CallMediaType.Video || !devs?.length) return;
+        const fresh = devs.filter((d) => !this.groupVideoAnnouncedTo?.has(d));
+        if (!fresh.length) return;
+        (this.groupVideoAnnouncedTo ??= new Set());
+        fresh.forEach((d) => this.groupVideoAnnouncedTo.add(d));
+        this.groupVideoAnnounced = true; this.videoAnnounceCount = (this.videoAnnounceCount || 0) + fresh.length + 1;
+        this.videoKeyframeRequired = true;
+        for (const to of [`${this.info.callId}@call`, ...fresh])
+            this.deps.lowLevelCoordinator.sendNode(buildVideoStateStanza(to, this.info.callId, this.info.callCreator, VideoState.Enabled, { dec: 'H264', deviceOrientation: 0 })).catch(() => {});
+    }
     async handleGroupInfo(groupInfo, wrapperAttrs) {
         if (!groupInfo) return;
         const flag = (v) => v !== undefined && v !== null && !['0','false',''].includes(String(v).toLowerCase());
@@ -677,10 +688,7 @@ export class WaCallMediaSession {
             // enc_rekey pode chegar antes do roster: recv key derivada de
             // callId@call nao vale. Re-deriva quando o peer real aparece.
             if (this.info.encryptionKey && this.acceptedByJid && this.srtpRecvJid !== this.ensureDeviceJid(this.acceptedByJid)) this.initSrtpKeys();
-            if (this.info.mediaType === CallMediaType.Video && !this.groupVideoAnnounced) {
-                this.groupVideoAnnounced = true;
-                this.deps.lowLevelCoordinator.sendNode(buildVideoStateStanza(`${this.info.callId}@call`, this.info.callId, this.info.callCreator, VideoState.Enabled, { dec: VideoDecAccept })).catch(() => {});
-            }
+            this.announceGroupVideo(others.flatMap((u) => u.devices.length ? u.devices : [u.jid]));
             this.delegate.emitState?.(this.info);
             const joinedNow = others.flatMap((u) => u.devices.length ? u.devices : [u.jid]);
             const novoJoin = joinedNow.some((d) => !this.groupAnnouncedJoinDevices?.has(d));
@@ -768,6 +776,7 @@ export class WaCallMediaSession {
         this.initSrtpKeys?.();
         this.firstPacketSent = false; this.videoKeyframeRequired = true;
         await sendReceipt();
+        this.groupVideoAnnouncedTo?.clear(); this.announceGroupVideo([...this.groupJoinedDevices]);
         this.sctpRelay.resendSubscriptions?.();
         this.sendGroupRelayLatency([...this.groupJoinedDevices], true).catch(() => {});
         this.scheduleMediaFlow(100);
@@ -1945,7 +1954,7 @@ export class WaCallMediaSession {
     }
     diagnostics() {
         const relay = this.sctpRelay.getDiagnostics?.() || {};
-        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, subs:this.sctpRelay.subscriptionSsrcs?.length||0, audioSamples:this.audioEngine?.audioBuffer?.length||0, audioPos:this.audioEngine?.audioPosition||0, audioFinished:!!this.audioEngine?.audioFinished, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0, keyEpoch:this.groupKeyEpoch, sendDev:(this.srtpSendJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), recvDev:(this.srtpRecvJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), inboundRtp:this.inboundRtpCount, inboundPt:this.inboundFirstPt, hbhTx:this.hbhTxCount, hbhRxOk:this.hbhRxOk, hbhRxFail:this.hbhRxFail, sframeRxOk:this.sframeRxOk, hbhReady:!!this.hbhCtx, sframeReady:!!this.sframeCtx };
+        return { state:this.info.stateData?.state, group:!!this.info.groupJid, roster:this.info.groupParticipants?.length||0, rosterStates:this.groupRosterStates, joinedDevices:this.groupJoinedDevices.size, subs:this.sctpRelay.subscriptionSsrcs?.length||0, audioSamples:this.audioEngine?.audioBuffer?.length||0, audioPos:this.audioEngine?.audioPosition||0, audioFinished:!!this.audioEngine?.audioFinished, keyTx:this.groupRekeyTx, rekeyFlag:this.groupRekeyAnnounced, keyReceived:this.groupKeyReceived, keyDevices:this.groupKeyDeliveredTo.size, relayOpen:this.sctpRelay.hasConnection(), relayEndpoints:this.info.relayData?.endpoints?.length||0, electedRelay:this.info.electedRelayIdx ?? null, relayLatencySent:!!this.groupRelayLatencyAt, transportSent:!!this.groupTransportAt, allocOk:relay.allocOk||0, allocSent:relay.allocSent||0, pingSent:relay.pingSent||0, staleRefreshes:relay.staleRefreshes||0, relayRxAgeMs:relay.relayRxAgeMs??-1, allocErr:relay.allocErr||0, bindReq:relay.bindReq||0, bindAnswered:relay.bindAnswered||0, bindSent:relay.bindSent||0, relayConnected:relay.connected||0, pong:relay.pong||0, rtpTx:this.audioSendCount, rtpRx:this.audioRecvCount, videoTx:this.videoSendCount, videoIdr:this.videoIdrSendCount, videoAnnounced:this.videoAnnounceCount||0, srtpErr:this.srtpErrorCount, relayRx:this.relayPacketCount, ssrc:this.selfSsrc?('0x'+this.selfSsrc.toString(16)):'0', videoSsrc:this.videoSsrc?('0x'+this.videoSsrc.toString(16)):'0', selfDevice:(this.selfSsrcJid.match(/:(\d+)@/)?.[1]||'?'), hbhKeyLen:this.info.relayData?.hbhKey?.length||0, keyEpoch:this.groupKeyEpoch, sendDev:(this.srtpSendJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), recvDev:(this.srtpRecvJid.match(/:(\d+)@(.+)$/)?.slice(1).join('@')||'-'), inboundRtp:this.inboundRtpCount, inboundPt:this.inboundFirstPt, hbhTx:this.hbhTxCount, hbhRxOk:this.hbhRxOk, hbhRxFail:this.hbhRxFail, sframeRxOk:this.sframeRxOk, hbhReady:!!this.hbhCtx, sframeReady:!!this.sframeCtx };
     }
     async connectRelays(endpoints) {
         this.logger.debug('connecting relays', {
