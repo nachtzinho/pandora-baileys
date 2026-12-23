@@ -147,6 +147,24 @@ const WASM_STREAM_DESCRIPTOR_PLAN = [
     { participant: 2, layer: 2 }
 ];
 
+// Descriptor de grupo (zapo-media): self-only em camadas, 10 entradas.
+// {1: layer (omitido se 0), 2: payload-type pela posicao (app-data=4), 3: ssrc}
+export function createGroupStreamDescriptors(plan) {
+    const entries = [];
+    const push = (layer, pt, ssrc) => {
+        if (!ssrc) return;
+        const parts = [];
+        if (layer) parts.push(encodeProtobufVarintField(1, layer));
+        if (pt) parts.push(encodeProtobufVarintField(2, pt));
+        parts.push(encodeProtobufVarintField(3, ssrc >>> 0));
+        entries.push(encodeProtobufLengthDelimited(1, concatBytes(parts)));
+    };
+    (plan.audio || []).forEach((s, i) => push(0, i, s));
+    (plan.video || []).forEach((s, i) => push(1, i, s));
+    (plan.video2 || []).forEach((s, i) => push(2, i, s));
+    push(5, 4, plan.appdata);
+    return concatBytes(entries);
+}
 export function createWasmStreamDescriptors(streamSsrcs) {
     const entries = [];
     for (let i = 0; i < streamSsrcs.length; i++) {

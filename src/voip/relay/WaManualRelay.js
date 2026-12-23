@@ -5,7 +5,7 @@ import { PreNegotiatedDataChannel } from './datachannel/pre-negotiated.js';
 import { createNoopLogger } from '../shim/core.js';
 import { toError } from '../shim/util.js';
 import { TEXT_ENCODER, toArrayBuffer } from '../bytes.js';
-import { buildAllocateForRelay, buildBindingRequest, buildRelayBindingSuccess, buildSenderSubscriptions, buildWhatsAppPing, createWasmStreamDescriptors, parseStunResponse } from './stun.js';
+import { buildAllocateForRelay, buildBindingRequest, buildRelayBindingSuccess, buildSenderSubscriptions, buildWhatsAppPing, createGroupStreamDescriptors, createWasmStreamDescriptors, parseStunResponse } from './stun.js';
 import { randomBytes } from 'node:crypto';
 import { PayloadType } from '../types.js';
 
@@ -68,6 +68,15 @@ export class WaManualRelay extends EventEmitter {
   setStreamSsrcs(streamSsrcs) {
     const out = Array.from(streamSsrcs, (v) => v >>> 0);
     this.streamSsrcs = out.slice(0, 9);
+  }
+  groupMediaPlan = null;
+  electedRelayIp = null;
+  setGroupMediaPlan(plan) { this.groupMediaPlan = plan; }
+  setElectedRelayIp(ip) { this.electedRelayIp = ip || null; }
+  getAnsweredRelayIps() {
+    const ips = [];
+    for (const [, conn] of this.connections) if (conn.answered) ips.push(conn.relayInfo.ip);
+    return ips;
   }
 
   getRxStunStats() { return { ...this.rxStun }; }
@@ -430,12 +439,14 @@ export class WaManualRelay extends EventEmitter {
       }
     }
     else if (type === 0x0103) {
+      conn.answered = true;
       if (this.rxStun.allocOk++ === 0) this.logger.warn('[RELAY] allocate success from relay', { connectionId: relayInfo.id });
     }
     else if (type === 0x0113 || type === 0x0111) {
       if (this.rxStun.allocErr++ === 0) this.logger.warn('[RELAY] allocate/binding ERROR from relay', { connectionId: relayInfo.id, type: '0x' + type.toString(16), bytes: data.length });
     }
     else if (type === 0x0802) {
+      conn.answered = true;
       this.rxStun.pong++;
     }
     else {
@@ -465,7 +476,7 @@ export class WaManualRelay extends EventEmitter {
     streamSsrcs[0] = this.audioSsrc;
     if (this.videoSsrc) streamSsrcs[3] = this.videoSsrc;
     // Allocate descriptors declaram SO os streams proprios (zapo/rust); peer vai no binding sender-subscription.
-    const descriptors = createWasmStreamDescriptors(streamSsrcs);
+    const descriptors = this.groupMediaPlan ? createGroupStreamDescriptors(this.groupMediaPlan) : createWasmStreamDescriptors(streamSsrcs);
     const packet = buildAllocateForRelay(relayInfo.rawToken, descriptors, hmacKey, relayInfo.ip, relayInfo.advertisedPort || relayInfo.port);
     conn.allocatePacket = toArrayBuffer(packet);
     this.rxStun.allocSent++;
@@ -591,7 +602,11 @@ export class WaManualRelay extends EventEmitter {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     const isAudio = bytes.length < 2 || (bytes[1] & 0x7f) !== PayloadType.H264;
     let sentAny = false;
-    for (const [, conn] of this.connections) {
+    const open = [...this.connections.values()].filter((c) => c.state === ConnectionState.Open && c.dataChannel);
+    const targets = this.groupMediaPlan && open.length
+      ? [open.find((c) => c.relayInfo.ip === this.electedRelayIp) || open[0]]
+      : open;
+    for (const conn of targets) {
       if (conn.state === ConnectionState.Open && conn.dataChannel) {
         try {
           conn.dataChannel.send(data, isAudio);
