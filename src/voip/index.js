@@ -28,7 +28,13 @@ function resolveVideoConfig(resolution, sourceDims) {
     if (!resolution) {
         if (!sourceDims?.width || !sourceDims?.height)
             return undefined;
-        return applyOrientation(RESOLUTION_PRESETS['480p'], sourceDims);
+        // Nao ampliar fonte menor: 360p ampliado pra 480p borra e gasta
+        // bitrate a toa. Preset pelo lado menor da fonte, teto 480p.
+        const shortSide = Math.min(sourceDims.width, sourceDims.height);
+        const preset = shortSide <= 240 ? RESOLUTION_PRESETS['240p']
+            : shortSide <= 360 ? RESOLUTION_PRESETS['360p']
+            : RESOLUTION_PRESETS['480p'];
+        return applyOrientation(preset, sourceDims);
     }
     if (typeof resolution === 'object')
         return resolution;

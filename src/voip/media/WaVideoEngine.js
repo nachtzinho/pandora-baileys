@@ -58,6 +58,11 @@ export class WaVideoEngine {
     accessUnitsSent = 0;
     videoPath = null;
     waitingForKeyFrame = true;
+    auQueue = [];
+    paceTimer = null;
+    nextEmitAt = 0;
+    auDropped = 0;
+    currentBitrateKbps = 0;
 
     sourceKind = null;
     constructor(config = {}) {
@@ -105,12 +110,12 @@ export class WaVideoEngine {
             return;
         const outW = alignEven(this.width);
         const outH = alignEven(this.height);
-        const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+        const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${this.frameRate}:round=near`;
 
-        const keyframeIntervalFrames = Math.max(1, Math.round(this.frameRate));
-        const kbpsCap = 600;
-        const targetBitrateKbps = Math.max(200, Math.min(kbpsCap, Math.round((outW * outH * this.frameRate) / 1000 * 0.08)));
-        const bufsizeKbps = Math.max(60, Math.round(targetBitrateKbps * 0.25));
+        const keyframeIntervalFrames = Math.max(1, Math.round(this.frameRate * 2));
+        const kbpsCap = 1100;
+        const targetBitrateKbps = Math.max(250, Math.min(kbpsCap, Math.round((outW * outH * this.frameRate) / 1000 * 0.11)));
+        const bufsizeKbps = Math.max(120, Math.round(targetBitrateKbps * 0.5));
         const level = pickH264Level(outW, outH, this.frameRate);
         const inputArgs = this.sourceKind === 'blank'
 
@@ -124,10 +129,10 @@ export class WaVideoEngine {
             '-vf', scaleFilter,
             '-r', String(this.frameRate),
             '-c:v', 'libx264',
-            '-threads', '1',
+            '-threads', '2',
             '-profile:v', 'baseline',
             '-level', level,
-            '-preset', 'veryfast',
+            '-preset', 'faster',
             '-tune', 'zerolatency',
             '-pix_fmt', 'yuv420p',
             '-bf', '0',
@@ -143,6 +148,10 @@ export class WaVideoEngine {
         this.pending = new Uint8Array(0);
         this.accessUnitsSent = 0;
         this.waitingForKeyFrame = true;
+        this.auQueue = [];
+        this.auDropped = 0;
+        this.nextEmitAt = 0;
+        this.currentBitrateKbps = targetBitrateKbps;
         this.running = true;
         this._deliberateStop = false;
         this.logger.warn('[DIAG] ffmpeg video process started', {
@@ -225,12 +234,54 @@ export class WaVideoEngine {
         if (audPositions.length < 2)
             return;
         for (let k = 0; k < audPositions.length - 1; k++) {
-            const au = data.subarray(audPositions[k], audPositions[k + 1]);
-            this.emitAccessUnit(au);
+            this.auQueue.push(data.slice(audPositions[k], audPositions[k + 1]));
         }
+        this.schedulePacing();
         this.pending = data.slice(audPositions[audPositions.length - 1]);
     }
 
+    schedulePacing() {
+        if (this.paceTimer || !this.running || this.auQueue.length === 0)
+            return;
+        const delay = Math.max(0, this.nextEmitAt - Date.now());
+        this.paceTimer = setTimeout(() => {
+            this.paceTimer = null;
+            this.emitNextPaced();
+        }, delay);
+        this.paceTimer.unref?.();
+    }
+    emitNextPaced() {
+        if (!this.running) {
+            this.auQueue = [];
+            return;
+        }
+        // Backlog grande = encoder recuperando atraso: despejar tudo de uma
+        // vez estoura o relay e congela no aparelho. Pula pro IDR mais novo.
+        if (this.auQueue.length > 15) {
+            let lastIdr = -1;
+            for (let i = this.auQueue.length - 1; i >= 0; i--) {
+                if (auHasIDR(this.auQueue[i])) { lastIdr = i; break; }
+            }
+            if (lastIdr > 0) {
+                this.auDropped += lastIdr;
+                this.auQueue = this.auQueue.slice(lastIdr);
+                this.waitingForKeyFrame = true;
+            }
+            else if (lastIdr === -1) {
+                this.auDropped += this.auQueue.length;
+                this.auQueue = [];
+                this.waitingForKeyFrame = true;
+                return;
+            }
+        }
+        const au = this.auQueue.shift();
+        if (!au)
+            return;
+        const now = Date.now();
+        this.nextEmitAt = Math.max(now, this.nextEmitAt) + this.frameDurationMs;
+        this.emitAccessUnit(au);
+        this.schedulePacing();
+    }
     emitAccessUnit(au) {
         if (this.waitingForKeyFrame) {
             if (!auHasIDR(au))
@@ -267,6 +318,9 @@ export class WaVideoEngine {
             this.proc = null;
         }
         this.pending = new Uint8Array(0);
+        this.auQueue = [];
+        this.nextEmitAt = 0;
+        if (this.paceTimer) { clearTimeout(this.paceTimer); this.paceTimer = null; }
         if (!keepSource) {
             this.videoPath = null;
             this.sourceKind = null;
