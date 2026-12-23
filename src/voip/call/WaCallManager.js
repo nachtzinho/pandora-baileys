@@ -6,7 +6,7 @@ import { resolvePositive, toError } from '../shim/util.js';
 import { generateCallKey } from '../crypto/encryption.js';
 import { WaAudioEngine } from '../media/WaAudioEngine.js';
 import { parseRelayFromAck } from '../relay/relay-ack.js';
-import { buildGroupOfferStanza, buildOfferStanza, decryptCallKey, extractNodeInfo, generateCallId } from '../signaling/signaling.js';
+import { buildGroupOfferStanza, buildOfferStanza, CAPABILITY_OFFER_STANDARD, decryptCallKey, extractNodeInfo, generateCallId } from '../signaling/signaling.js';
 import { CallDirection, CallMediaType, CallState, EndCallReason } from '../types.js';
 import { CallInfo } from './call-state.js';
 import { WaCallMediaSession } from './WaCallMediaSession.js';
@@ -25,6 +25,16 @@ export class WaCallManager extends EventEmitter {
         this.maxConcurrentCalls = resolvePositive(config.maxConcurrentCalls, DEFAULT_MAX_CONCURRENT_CALLS, 'maxConcurrentCalls');
     }
     async startCall(options) {
+        try { return await this.startCallOnce(options); }
+        catch (err) {
+            const isGroup = !!(options.groupJid && options.participants?.length);
+            if (!isGroup || !options.isVideo || String(err.ackError) !== '411' || options._retry411) throw err;
+            this.logger.warn('group video offer ack 411, retrying once with standard capability and bare video node', {});
+            await new Promise((r) => setTimeout(r, 1500));
+            return this.startCallOnce({ ...options, _retry411: true, _offerOpts: { capability: CAPABILITY_OFFER_STANDARD, bareVideo: true } });
+        }
+    }
+    async startCallOnce(options) {
         if (this.activeCallCount >= this.maxConcurrentCalls) {
             throw new Error(`max concurrent calls reached (${this.maxConcurrentCalls})`);
         }
@@ -44,7 +54,7 @@ export class WaCallManager extends EventEmitter {
             const selfLid = creds?.meLid || creds?.meJid || '';
             await session.initMedia(selfLid, isGroup ? options.participants[0] : peerJid);
             const offerStanza = isGroup
-                ? await buildGroupOfferStanza(this.deps, this.stores, callId, callKey, options.groupJid, options.participants, options.isVideo ?? false, this.logger.child({ component: 'signaling' }))
+                ? await buildGroupOfferStanza(this.deps, this.stores, callId, callKey, options.groupJid, options.participants, options.isVideo ?? false, this.logger.child({ component: 'signaling' }), options._offerOpts || {})
                 : await buildOfferStanza(this.deps, this.stores, callId, callKey, peerJid, options.isVideo ?? false, this.logger.child({ component: 'signaling' }));
             const confirmOffer = options.confirmOffer ?? isGroup;
             const ackWait = confirmOffer ? this.waitOfferAck(session, options.ackTimeoutMs ?? 15_000) : null;

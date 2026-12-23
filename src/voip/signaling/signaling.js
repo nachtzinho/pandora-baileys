@@ -97,6 +97,7 @@ export async function decryptCallKey(deps, node, peerJid, logger) {
 }
 const CAPABILITY_OFFER = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe4, 0xbb, 0x07]);
 const CAPABILITY_VIDEO_OFFER = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe0, 0xfa, 0x03]);
+export const CAPABILITY_OFFER_STANDARD = new Uint8Array([0x01, 0x05, 0xf7, 0x09, 0xe4, 0xbb, 0x13]);
 const CAPABILITY_PREACCEPT = new Uint8Array([0x01, 0x05, 0xff, 0x09, 0xe4, 0xbb, 0x07]);
 export async function buildCallParticipantNodes(deps, devices, callKey) {
     await deps.sessionResolver.ensureSessionsBatch(devices);
@@ -186,7 +187,7 @@ export async function buildOfferStanza(deps, stores, callId, callKey, peerJid, i
     return stanza;
 }
 const deviceJidOf = (jid) => /:\d+@/.test(jid) ? jid : jid.replace('@', ':0@');
-export async function buildGroupOfferStanza(deps, stores, callId, callKey, groupJid, participantJids, isVideo, logger) {
+export async function buildGroupOfferStanza(deps, stores, callId, callKey, groupJid, participantJids, isVideo, logger, opts = {}) {
     const log = logger ?? createNoopLogger();
     const creds = deps.authClient.getCurrentCredentials();
     const callCreator = creds?.meLid || creds?.meJid || '';
@@ -207,7 +208,7 @@ export async function buildGroupOfferStanza(deps, stores, callId, callKey, group
             content: capability ? [{ tag: 'capability', attrs: { ver: '1' }, content: capability }] : undefined
         }))
     });
-    const users = [userNode(selfBase, [callCreator], isVideo ? CAPABILITY_VIDEO_OFFER : CAPABILITY_OFFER)];
+    const users = [userNode(selfBase, [callCreator], opts.capability || (isVideo ? CAPABILITY_VIDEO_OFFER : CAPABILITY_OFFER))];
     accounts.forEach((account, i) => {
         let devices = (synced[i]?.deviceJids || []).filter((d) => toUserJid(d) === account);
         if (!devices.length) devices = [account];
@@ -218,7 +219,7 @@ export async function buildGroupOfferStanza(deps, stores, callId, callKey, group
         { tag: 'audio', attrs: { enc: 'opus', rate: '8000' }, content: undefined },
         { tag: 'audio', attrs: { enc: 'opus', rate: '16000' }, content: undefined }
     ];
-    if (isVideo) offerContent.push({ tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
+    if (isVideo) offerContent.push(opts.bareVideo ? { tag: 'video', attrs: {}, content: undefined } : { tag: 'video', attrs: { enc: 'h.264', dec: 'H264', screen_width: '1920', screen_height: '1080', device_orientation: '0' }, content: undefined });
     offerContent.push({ tag: 'net', attrs: { medium: '3' }, content: undefined });
     offerContent.push({ tag: 'group_info', attrs: {}, content: users });
     log.debug('[DIAG] group offer stanza', { groupJid, participantCount: accounts.length, isVideo });
