@@ -63,6 +63,17 @@ export class WaVideoEngine {
     nextEmitAt = 0;
     auDropped = 0;
     currentBitrateKbps = 0;
+    // Adaptativo: fila/drop altos no aparelho = encoder (Termux) ou uplink
+    // nao acompanha. Desce de tier (fps/bitrate/resolucao) reiniciando o
+    // ffmpeg no ponto atual do video; sobe devagar apos periodo limpo.
+    tier = 0;
+    adaptTimer = null;
+    lastAdaptAt = 0;
+    lastDroppedSeen = 0;
+    cleanSince = 0;
+    congestionLevel = 0;
+    emittedSeconds = 0;
+    seekOffsetSec = 0;
 
     sourceKind = null;
     constructor(config = {}) {
@@ -105,34 +116,89 @@ export class WaVideoEngine {
         this.sourceKind = 'blank';
     }
 
+    tierParams() {
+        const tiers = [
+            { scale: 1, fps: Math.min(this.frameRate, 24), kbpsCap: 900 },
+            { scale: 0.75, fps: Math.min(this.frameRate, 24), kbpsCap: 650 },
+            { scale: 0.75, fps: Math.min(this.frameRate, 20), kbpsCap: 500 },
+            { scale: 0.5, fps: Math.min(this.frameRate, 20), kbpsCap: 350 }
+        ];
+        return tiers[Math.min(this.tier, tiers.length - 1)];
+    }
+    get currentFps() { return this.tierParams().fps; }
+    reportCongestion(level) { this.congestionLevel = Math.max(this.congestionLevel, level || 0); }
+    adaptTick() {
+        if (!this.running) return;
+        const now = Date.now();
+        const dropDelta = this.auDropped - this.lastDroppedSeen;
+        this.lastDroppedSeen = this.auDropped;
+        const queue = this.auQueue.length;
+        const congested = queue >= 8 || dropDelta >= 6 || this.congestionLevel > 0;
+        this.congestionLevel = 0;
+        if (congested) {
+            this.cleanSince = 0;
+            if (this.tier < 3 && now - this.lastAdaptAt >= 8000) {
+                this.tier++;
+                this.lastAdaptAt = now;
+                this.logger.warn('[DIAG] video adaptativo descendo tier', { tier: this.tier, queue, dropDelta });
+                this.restartEncoder();
+            }
+            return;
+        }
+        if (queue <= 2 && dropDelta === 0) {
+            if (!this.cleanSince) this.cleanSince = now;
+            else if (this.tier > 0 && now - this.cleanSince >= 30000 && now - this.lastAdaptAt >= 30000) {
+                this.tier--;
+                this.lastAdaptAt = now;
+                this.cleanSince = now;
+                this.logger.warn('[DIAG] video adaptativo subindo tier', { tier: this.tier });
+                this.restartEncoder();
+            }
+        } else this.cleanSince = 0;
+    }
+    restartEncoder() {
+        if (!this.sourceKind) return;
+        this.seekOffsetSec = this.emittedSeconds;
+        const proc = this.proc;
+        this.proc = null;
+        this._deliberateStop = true;
+        if (this.paceTimer) { clearTimeout(this.paceTimer); this.paceTimer = null; }
+        if (this.adaptTimer) { clearInterval(this.adaptTimer); this.adaptTimer = null; }
+        this.tier = 0; this.emittedSeconds = 0; this.seekOffsetSec = 0; this.cleanSince = 0; this.lastDroppedSeen = 0;
+        this.auQueue = [];
+        this.pending = new Uint8Array(0);
+        try { proc?.kill('SIGKILL'); } catch {}
+        this.start();
+    }
     start() {
         if (!this.sourceKind || this.proc)
             return;
-        const outW = alignEven(this.width);
-        const outH = alignEven(this.height);
-        const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${this.frameRate}:round=near`;
-
-        const keyframeIntervalFrames = Math.max(1, Math.round(this.frameRate * 2));
-        const kbpsCap = 1100;
-        const targetBitrateKbps = Math.max(250, Math.min(kbpsCap, Math.round((outW * outH * this.frameRate) / 1000 * 0.11)));
-        const bufsizeKbps = Math.max(120, Math.round(targetBitrateKbps * 0.5));
-        const level = pickH264Level(outW, outH, this.frameRate);
+        const tp = this.tierParams();
+        const fps = tp.fps;
+        this.frameDurationMs = 1000 / fps;
+        const outW = alignEven(this.width * tp.scale);
+        const outH = alignEven(this.height * tp.scale);
+        const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}:round=near`;
+        const keyframeIntervalFrames = Math.max(1, Math.round(fps * 2));
+        const targetBitrateKbps = Math.max(200, Math.min(tp.kbpsCap, Math.round((outW * outH * fps) / 1000 * 0.11)));
+        const bufsizeKbps = Math.max(100, Math.round(targetBitrateKbps * 0.5));
+        const level = pickH264Level(outW, outH, fps);
+        const seekArgs = this.seekOffsetSec > 1 ? ['-ss', this.seekOffsetSec.toFixed(2)] : [];
         const inputArgs = this.sourceKind === 'blank'
-
-            ? ['-f', 'lavfi', '-re', '-i', `color=c=black:s=${outW}x${outH}:r=${this.frameRate}`]
-            : ['-stream_loop', '-1', '-re', '-i', this.videoPath];
+            ? ['-f', 'lavfi', '-re', '-i', `color=c=black:s=${outW}x${outH}:r=${fps}`]
+            : [...seekArgs, '-stream_loop', '-1', '-re', '-i', this.videoPath];
 
         const args = [
             '-hide_banner', '-loglevel', 'error',
             ...inputArgs,
             '-an',
             '-vf', scaleFilter,
-            '-r', String(this.frameRate),
+            '-r', String(fps),
             '-c:v', 'libx264',
             '-threads', '2',
             '-profile:v', 'baseline',
             '-level', level,
-            '-preset', 'faster',
+            '-preset', 'veryfast',
             '-tune', 'zerolatency',
             '-pix_fmt', 'yuv420p',
             '-bf', '0',
@@ -155,7 +221,7 @@ export class WaVideoEngine {
         this.running = true;
         this._deliberateStop = false;
         this.logger.warn('[DIAG] ffmpeg video process started', {
-            pid: proc.pid, frameRate: this.frameRate, width: outW, height: outH, level, bitrateKbps: targetBitrateKbps
+            pid: proc.pid, frameRate: fps, width: outW, height: outH, level, bitrateKbps: targetBitrateKbps, tier: this.tier
         });
         let stderr = '';
         proc.stdout?.on('data', (chunk) => {
@@ -199,6 +265,10 @@ export class WaVideoEngine {
                 this.start();
             }
         });
+        if (!this.adaptTimer) {
+            this.adaptTimer = setInterval(() => this.adaptTick(), 2000);
+            this.adaptTimer.unref?.();
+        }
         this.logger.media('video source starting', {
             source: this.sourceKind, videoPath: this.videoPath, width: this.width, height: this.height, fps: this.frameRate
         });
@@ -278,7 +348,9 @@ export class WaVideoEngine {
         if (!au)
             return;
         const now = Date.now();
-        this.nextEmitAt = Math.max(now, this.nextEmitAt) + this.frameDurationMs;
+        const drain = this.auQueue.length >= 8 ? 0.55 : this.auQueue.length >= 4 ? 0.75 : 1;
+        this.nextEmitAt = Math.max(now, this.nextEmitAt) + this.frameDurationMs * drain;
+        this.emittedSeconds += this.frameDurationMs / 1000;
         this.emitAccessUnit(au);
         this.schedulePacing();
     }
@@ -321,6 +393,8 @@ export class WaVideoEngine {
         this.auQueue = [];
         this.nextEmitAt = 0;
         if (this.paceTimer) { clearTimeout(this.paceTimer); this.paceTimer = null; }
+        if (this.adaptTimer) { clearInterval(this.adaptTimer); this.adaptTimer = null; }
+        this.tier = 0; this.emittedSeconds = 0; this.seekOffsetSec = 0; this.cleanSince = 0; this.lastDroppedSeen = 0;
         if (!keepSource) {
             this.videoPath = null;
             this.sourceKind = null;
