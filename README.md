@@ -8,7 +8,7 @@
 
 Sem navegador, sem Puppeteer e sem dependências externas.
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.1.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.2.20-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)
@@ -40,6 +40,7 @@ Ela foi pensada para quem faz bot:
 - 🟢 **Status completo** — postar texto/foto/vídeo/áudio, status de grupo, apagar, reagir e marcar como visto.
 - 💾 **Sessão do seu jeito** — pasta de arquivos, arquivo único, SQLite, MongoDB ou Keyv.
 - ⚡ **460 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
+- 🛡️ **Endurecida contra abuso** — reenvio por retry só para quem era destinatário da mensagem, teto de tamanho ao descompactar histórico e nós binários, segredos (chave de mídia, segredo da mensagem) redigidos dos logs e ffmpeg restrito a arquivo/pipe local.
 - 🔕 **Nada automático escondido** — sem banner, sem seguir canal sozinha, sem reagir sozinha, sem enviar sua mídia para servidor de terceiro e sem chamada externa automática. A biblioteca só fala com o WhatsApp quando o seu código manda.
 
 > ⚠️ **Projeto não oficial.** Não é afiliado ao WhatsApp nem à Meta. Use por sua conta e risco, de preferência testando primeiro num número secundário. Automação pode violar os Termos de Serviço do WhatsApp e resultar em banimento do número.

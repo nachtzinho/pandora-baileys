@@ -1097,6 +1097,37 @@ export const makeMessagesRecvSocket = (config) => {
     const sendMessagesAgain = async (key, ids, retryNode, receiptNode) => {
         const remoteJid = key.remoteJid;
         const participant = key.participant || remoteJid;
+        // Only resend to someone who was a recipient of the original message:
+        // in a 1:1 chat that is the chat peer, in a group a current member.
+        // A forged retry receipt must not pull a message into another chat.
+        if (!isJidStatusBroadcast(remoteJid)) {
+            let isRecipient = false;
+            if (isJidGroup(remoteJid)) {
+                try {
+                    const meta = await sock.groupMetadata(remoteJid);
+                    isRecipient = (meta?.participants || []).some(p =>
+                        areJidsSameUser(p.id, participant) ||
+                        (p.lid && areJidsSameUser(p.lid, participant)) ||
+                        (p.phoneNumber && areJidsSameUser(p.phoneNumber, participant)));
+                }
+                catch {
+                    isRecipient = false;
+                }
+            }
+            else {
+                isRecipient = areJidsSameUser(participant, remoteJid);
+                if (!isRecipient) {
+                    const mapped = isLidUser(remoteJid)
+                        ? await signalRepository.lidMapping.getPNForLID?.(remoteJid).catch(() => null)
+                        : await getLIDForPN(remoteJid).catch(() => null);
+                    isRecipient = !!mapped && areJidsSameUser(participant, mapped);
+                }
+            }
+            if (!isRecipient) {
+                logger.warn({ remoteJid, participant }, 'ignoring retry request from non-recipient');
+                return;
+            }
+        }
         const retryCount = +retryNode.attrs.count || 1;
         const msgId = ids[0];
 

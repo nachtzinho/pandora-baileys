@@ -39,7 +39,7 @@ function runFfmpeg(args, { ffmpegPath, timeoutMs = 180_000 } = {}) {
 		let proc
 		let stderr = ''
 		try {
-			proc = spawn(bin, ['-hide_banner', ...args], {
+			proc = spawn(bin, ['-hide_banner', '-protocol_whitelist', 'file,pipe,crypto,data', ...args], {
 				stdio: ['ignore', 'ignore', 'pipe'],
 				timeout: timeoutMs,
 				killSignal: 'SIGKILL'

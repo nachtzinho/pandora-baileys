@@ -255,10 +255,11 @@ const encodeBinaryNodeInner = ({ tag, attrs, content }, opts, buffer) => {
 }
 
 const inflatePromise = promisify(inflate)
+const MAX_DECOMPRESSED_NODE_BYTES = 64 * 1024 * 1024
 
 export const decompressingIfRequired = async buffer => {
 	if (2 & buffer.readUInt8()) {
-		buffer = await inflatePromise(buffer.slice(1))
+		buffer = await inflatePromise(buffer.slice(1), { maxOutputLength: MAX_DECOMPRESSED_NODE_BYTES })
 	} else {
 		buffer = buffer.slice(1)
 	}

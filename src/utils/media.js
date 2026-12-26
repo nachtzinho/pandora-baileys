@@ -146,6 +146,8 @@ export const extractVideoThumb = async (path, time, size) => {
 		[
 			'-loglevel',
 			'error',
+			'-protocol_whitelist',
+			'file,pipe,crypto,data',
 			'-ss',
 			String(time),
 			'-i',
@@ -260,7 +262,7 @@ export async function getAudioDuration(buffer) {
 
 async function ffprobeDuration(input) {
 	const usesStdin = Buffer.isBuffer(input)
-	const args = ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', usesStdin ? 'pipe:0' : input]
+	const args = ['-v', 'error', '-protocol_whitelist', 'file,pipe,crypto,data', '-show_entries', 'format=duration', '-of', 'csv=p=0', usesStdin ? 'pipe:0' : input]
 	try {
 		const ffprobe = spawn('ffprobe', args, { stdio: [usesStdin ? 'pipe' : 'ignore', 'pipe', 'ignore'] })
 		const outChunks = []
@@ -279,7 +281,7 @@ const decodeChannel0WithFfmpeg = audioData =>
 	new Promise(resolve => {
 		let child
 		try {
-			child = spawn('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-af', 'pan=mono|c0=c0', '-ar', '16000', '-f', 'f32le', 'pipe:1'], { stdio: ['pipe', 'pipe', 'ignore'] })
+			child = spawn('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file,pipe,crypto,data', '-i', 'pipe:0', '-af', 'pan=mono|c0=c0', '-ar', '16000', '-f', 'f32le', 'pipe:1'], { stdio: ['pipe', 'pipe', 'ignore'] })
 		} catch {
 			return resolve(undefined)
 		}

@@ -31,7 +31,7 @@ async function runFfmpeg(command, args, input) {
 async function probeDimensions(input) {
 	try {
 		const src = Buffer.isBuffer(input) ? 'pipe:0' : input
-		const args = ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', src]
+		const args = ['-v', 'error', '-protocol_whitelist', 'file,pipe,crypto,data', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', src]
 		const [width, height] = (await runFfmpeg('ffprobe', args, input)).toString('utf8').trim().split(',').map(Number)
 		return width > 0 && height > 0 ? { width, height } : {}
 	} catch {
@@ -42,7 +42,7 @@ async function probeDimensions(input) {
 async function ffmpegThumb(input, width) {
 	const src = Buffer.isBuffer(input) ? 'pipe:0' : input
 	const args = [
-		'-loglevel', 'error', '-i', src, '-an', '-sn', '-dn', '-map_metadata', '-1',
+		'-loglevel', 'error', '-protocol_whitelist', 'file,pipe,crypto,data', '-i', src, '-an', '-sn', '-dn', '-map_metadata', '-1',
 		'-vf', `scale=w='min(${width},iw)':h=-2`,
 		'-frames:v', '1', '-q:v', '12', '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1'
 	]

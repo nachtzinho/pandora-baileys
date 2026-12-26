@@ -11,6 +11,19 @@ function _isEnabled(state, targetLevel) {
 	return targetLevel >= (LEVELS[state.level] ?? LEVELS.info)
 }
 
+const SENSITIVE_KEY = /^(mediaKey|messageSecret|secret|privateKey|signedPreKey|preKey|identityKey|registrationId|advSecretKey|noiseKey|pairingEphemeralKeyPair|creds|keyData|macKey|cipherKey|iv)$/i
+
+function redact(value, depth = 0) {
+	if (depth > 6 || value === null || typeof value !== 'object') return value
+	if (Buffer.isBuffer(value)) return `[buffer ${value.length} bytes]`
+	if (Array.isArray(value)) return value.map(v => redact(v, depth + 1))
+	const out = {}
+	for (const [k, v] of Object.entries(value)) {
+		out[k] = SENSITIVE_KEY.test(k) ? '[redacted]' : redact(v, depth + 1)
+	}
+	return out
+}
+
 function serializeError(err) {
 	if (!(err instanceof Error)) return err
 	return { type: err.name, message: err.message, stack: err.stack, ...err }
@@ -32,13 +45,13 @@ function createLogger(bindings = {}, level = 'info') {
 		}
 		if (obj.err) obj = { ...obj, err: serializeError(obj.err) }
 
-		const line = {
+		const line = redact({
 			level: LEVELS[levelName],
 			time: Date.now(),
 			...bindings,
 			...obj,
 			msg
-		}
+		})
 
 		const out = levelName === 'error' || levelName === 'fatal' ? process.stderr : process.stdout
 		out.write(JSON.stringify(line) + '\n')

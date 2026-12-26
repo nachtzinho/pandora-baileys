@@ -722,11 +722,22 @@ const extractPnFromMessages = messages => {
 	return undefined
 }
 
+const MAX_HISTORY_BYTES = 512 * 1024 * 1024
+const MAX_INLINE_HISTORY_BYTES = 128 * 1024 * 1024
+
 export const downloadHistory = async (msg, options) => {
 	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options })
 	const inflater = createInflate()
 	const chunks = []
-	inflater.on('data', chunk => chunks.push(chunk))
+	let total = 0
+	inflater.on('data', chunk => {
+		total += chunk.length
+		if (total > MAX_HISTORY_BYTES) {
+			inflater.destroy(new Boom('history sync payload too large', { statusCode: 413 }))
+			return
+		}
+		chunks.push(chunk)
+	})
 	await pipeline(stream, inflater)
 	return proto.HistorySync.decode(Buffer.concat(chunks))
 }
@@ -782,7 +793,7 @@ export const processHistoryMessage = (item, logger) => {
 
 export const downloadAndProcessHistorySyncNotification = async (msg, options, logger) => {
 	const historyMsg = msg.initialHistBootstrapInlinePayload
-		? proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload))
+		? proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload, { maxOutputLength: MAX_INLINE_HISTORY_BYTES }))
 		: await downloadHistory(msg, options)
 	return processHistoryMessage(historyMsg, logger)
 }
