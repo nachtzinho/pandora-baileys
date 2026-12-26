@@ -321,6 +321,16 @@ export const makeMessagesSocket = (config) => {
         if (!toFetch.length) {
             return deviceResults;
         }
+        if (toFetch.length > 200) {
+            // Large group: fetch devices in chunks, yielding between them so
+            // one giant USync does not block the event loop / stanza.
+            const chunked = [...deviceResults];
+            for (let i = 0; i < toFetch.length; i += 200) {
+                chunked.push(...(await getUSyncDevices(toFetch.slice(i, i + 200), true, ignoreZeroDevices)));
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            return chunked;
+        }
         const requestedLidUsers = new Set();
         for (const jid of toFetch) {
             if (isLidUser(jid) || isHostedLidUser(jid)) {
@@ -344,7 +354,7 @@ export const makeMessagesSocket = (config) => {
                 try {
                     const lids = lidResults.map(a => a.lid);
                     if (lids.length) {
-                        await assertSessions(lids, true);
+                        await assertSessions(lids, false);
                     }
                 }
                 catch (e) {
@@ -435,14 +445,15 @@ export const makeMessagesSocket = (config) => {
         const uniqueJids = [...new Set(jids)];
         const jidsRequiringFetch = [];
         logger.debug({ jids }, 'assertSessions call with jids');
-        for (const jid of uniqueJids) {
-            if (!force) {
-                const sessionValidation = await signalRepository.validateSession(jid);
-                if (sessionValidation.exists) {
-                    continue;
-                }
-            }
-            jidsRequiringFetch.push(jid);
+        for (let i = 0; i < uniqueJids.length; i += 100) {
+            const chunk = uniqueJids.slice(i, i + 100);
+            const validations = force
+                ? chunk.map(() => null)
+                : await Promise.all(chunk.map(jid => signalRepository.validateSession(jid).catch(() => null)));
+            chunk.forEach((jid, idx) => {
+                if (!validations[idx]?.exists) jidsRequiringFetch.push(jid);
+            });
+            if (i + 100 < uniqueJids.length) await new Promise(resolve => setImmediate(resolve));
         }
         if (jidsRequiringFetch.length) {
 
@@ -557,7 +568,11 @@ export const makeMessagesSocket = (config) => {
                 return null;
             }
         });
-        const nodes = (await Promise.all(encryptionPromises)).filter(node => node !== null);
+        const nodes = [];
+        for (let i = 0; i < encryptionPromises.length; i += 100) {
+            nodes.push(...(await Promise.all(encryptionPromises.slice(i, i + 100))).filter(node => node !== null));
+            if (i + 100 < encryptionPromises.length) await new Promise(resolve => setImmediate(resolve));
+        }
         if (recipientJids.length > 0 && nodes.length === 0) {
             throw new Boom('All encryptions failed', { statusCode: 500 });
         }

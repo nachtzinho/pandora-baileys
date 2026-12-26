@@ -17,7 +17,7 @@ import {
 	WAProto
 } from '../constants.js'
 import { isLidUser, isPnUser, isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../binary/wa-binary.js'
-import { sha256, generateMessageIDV2, getKeyAuthor, unixTimestampSeconds, shouldIncludeReportingToken } from './wa-protocol-core.js'
+import { sha256, generateMessageIDV2, getKeyAuthor, unixTimestampSeconds, shouldIncludeReportingToken, encryptPollVote, encryptEventResponse } from './wa-protocol-core.js'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -614,7 +614,14 @@ export const prepareStickerPackMessage = async (message, options) => {
 		}
 	}
 
-	const lib = await getImageProcessingLibrary()
+	// WebP stickers/cover need no image library; only load one lazily when a
+	// conversion is actually required (keeps the pack dependency-free).
+	let lib
+	try {
+		lib = await getImageProcessingLibrary()
+	} catch {
+		lib = {}
+	}
 	const hasSharp = 'sharp' in lib && !!lib.sharp?.default
 	const hasImage = 'image' in lib && !!lib.image?.Transformer
 	const hasJimp = 'jimp' in lib && !!lib.jimp?.Jimp
@@ -889,6 +896,22 @@ const prepareBloksWidget = (widget = {}) => {
 	}
 }
 
+// Offer expiration may arrive in seconds or milliseconds; the wire field is seconds.
+export const normalizeOfferExpiration = value => {
+	const num = Number(value)
+	if (!Number.isFinite(num) || num <= 0) return 0
+	return Math.floor(num > 4102444800 ? num / 1000 : num)
+}
+
+export const buildLimitedTimeOfferParams = ({ text, url, code, copyCode, expiration, expirationTime } = {}) => ({
+	limited_time_offer: {
+		text: text || LIBRARY_NAME,
+		...(url ? { url } : {}),
+		copy_code: copyCode ?? code ?? '',
+		expiration_time: normalizeOfferExpiration(expiration ?? expirationTime)
+	}
+})
+
 const prepareNativeFlowButtons = message => {
 	const buttons = message.nativeFlow ?? message.interactiveButtons
 	const isButtonsFieldArray = Array.isArray(buttons)
@@ -904,9 +927,7 @@ const prepareNativeFlowButtons = message => {
 		messageParamsJson = { ...message.messageParamsJson }
 	}
 	if (hasOptionalProperty(message, 'offerText') && !!message.offerText) {
-		Object.assign(messageParamsJson, {
-			limited_time_offer: { text: message.offerText || LIBRARY_NAME, ...(message.offerUrl ? { url: message.offerUrl } : {}), copy_code: message.offerCode, expiration_time: message.offerExpiration }
-		})
+		Object.assign(messageParamsJson, buildLimitedTimeOfferParams({ text: message.offerText, url: message.offerUrl, code: message.offerCode, expiration: message.offerExpiration }))
 	}
 	if (hasOptionalProperty(message, 'optionText') && !!message.optionText) {
 		Object.assign(messageParamsJson, {
@@ -1037,6 +1058,38 @@ export const generateWAMessageContent = async (message, options) => {
 		hasNonNullishProperty(message, 'richResponse')
 	) {
 		m = prepareRichResponseMessage(message)
+	} else if (hasNonNullishProperty(message, 'requestLocation')) {
+		const req = message.requestLocation === true ? {} : message.requestLocation
+		m.interactiveMessage = {
+			body: { text: req.text ?? message.text ?? 'Share your location' },
+			...(req.footer ?? message.footer ? { footer: { text: req.footer ?? message.footer } } : {}),
+			nativeFlowMessage: {
+				buttons: [{ name: 'send_location', buttonParamsJson: JSON.stringify({ display_text: req.buttonText ?? req.displayText ?? 'Send location' }) }],
+				messageParamsJson: ''
+			}
+		}
+	} else if (hasNonNullishProperty(message, 'offer')) {
+		// Hybrid offer: limited_time_offer card (mobile) + cta_copy button
+		// (Web/Windows fallback) in the same native-flow message.
+		const offer = message.offer
+		const code = offer.copyCode ?? offer.code ?? ''
+		const buttons = [...(offer.buttons || [])]
+		if (code && !buttons.some(b => b.copy || b.name === 'cta_copy')) {
+			buttons.push({ text: offer.copyText ?? 'Copy code', copy: code })
+		}
+		if (offer.url && offer.urlText) buttons.push({ text: offer.urlText, url: offer.url })
+		m.interactiveMessage = {
+			...(offer.title ? { header: { title: offer.title, subtitle: offer.subtitle || '', hasMediaAttachment: false } } : {}),
+			body: { text: offer.body ?? message.text ?? offer.text ?? '' },
+			...(offer.footer ?? message.footer ? { footer: { text: offer.footer ?? message.footer } } : {}),
+			nativeFlowMessage: prepareNativeFlowButtons({
+				nativeFlow: buttons,
+				offerText: offer.text ?? offer.body ?? message.text,
+				offerUrl: offer.url,
+				offerCode: code,
+				offerExpiration: offer.expiration ?? offer.expirationTime
+			})
+		}
 	} else if (hasNonNullishProperty(message, 'text')) {
 		const extContent = { text: message.text }
 		let urlInfo = message.linkPreview
@@ -1120,10 +1173,46 @@ export const generateWAMessageContent = async (message, options) => {
 		m.pinInChatMessage.type = message.type
 		m.pinInChatMessage.senderTimestampMs = Date.now()
 		m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0
-	} else if (hasNonNullishProperty(message, 'keep')) {
+	} else if (hasNonNullishProperty(message, 'pollVote')) {
+		const vote = message.pollVote
+		const key = vote.key ?? vote.pollCreationMessageKey
+		if (!key?.id) throw new Boom('pollVote.key (poll creation message key) is required', { statusCode: 400 })
+		const creatorJid = vote.pollCreatorJid ?? key.participant ?? (key.fromMe ? options.userJid : key.remoteJid)
+		const voterJid = vote.voterJid ?? options.userJid
+		if (!creatorJid || !voterJid) throw new Boom('pollVote needs pollCreatorJid/voterJid (or userJid in options)', { statusCode: 400 })
+		m.pollUpdateMessage = {
+			pollCreationMessageKey: key,
+			senderTimestampMs: Date.now(),
+			vote: encryptPollVote(
+				{ selectedOptions: vote.selectedOptions ?? vote.options ?? [] },
+				{ pollCreatorJid: jidNormalizedUser(creatorJid), pollMsgId: key.id, pollEncKey: vote.messageSecret ?? vote.pollEncKey, voterJid: jidNormalizedUser(voterJid) }
+			)
+		}
+	} else if (hasNonNullishProperty(message, 'eventResponse')) {
+		const resp = message.eventResponse
+		const key = resp.key ?? resp.eventCreationMessageKey
+		if (!key?.id) throw new Boom('eventResponse.key (event creation message key) is required', { statusCode: 400 })
+		const creatorJid = resp.eventCreatorJid ?? key.participant ?? (key.fromMe ? options.userJid : key.remoteJid)
+		const responderJid = resp.responderJid ?? options.userJid
+		if (!creatorJid || !responderJid) throw new Boom('eventResponse needs eventCreatorJid/responderJid (or userJid in options)', { statusCode: 400 })
+		const responseMap = { going: 1, not_going: 2, notGoing: 2, maybe: 3 }
+		const response = typeof resp.response === 'string' ? responseMap[resp.response] : resp.response
+		if (![1, 2, 3].includes(response)) throw new Boom('eventResponse.response must be going/not_going/maybe (1/2/3)', { statusCode: 400 })
+		m.encEventResponseMessage = {
+			eventCreationMessageKey: key,
+			...encryptEventResponse(
+				{ response, extraGuestCount: resp.extraGuestCount },
+				{ eventCreatorJid: jidNormalizedUser(creatorJid), eventMsgId: key.id, eventEncKey: resp.messageSecret ?? resp.eventEncKey, responderJid: jidNormalizedUser(responderJid) }
+			)
+		}
+	} else if (hasNonNullishProperty(message, 'keep') || hasNonNullishProperty(message, 'keepMessage')) {
+		const keep = message.keepMessage ?? message.keep
+		const keepKey = keep?.key ?? keep
+		const keepType = keep?.keepType ?? message.type ?? (keep?.keep === false || keep?.undo ? proto.KeepType.UNDO_KEEP_FOR_ALL : proto.KeepType.KEEP_FOR_ALL)
+		if (!keepKey?.id) throw new Boom('keep message key is required', { statusCode: 400 })
 		m.keepInChatMessage = {}
-		m.keepInChatMessage.key = message.keep
-		m.keepInChatMessage.keepType = message.type
+		m.keepInChatMessage.key = keepKey
+		m.keepInChatMessage.keepType = keepType
 		m.keepInChatMessage.timestampMs = Date.now()
 	} else if (hasNonNullishProperty(message, 'flowReply')) {
 		m.interactiveResponseMessage = {
@@ -1250,6 +1339,10 @@ export const generateWAMessageContent = async (message, options) => {
 		m.albumMessage = { expectedImageCount: imageCount, expectedVideoCount: videoCount }
 	} else if (hasNonNullishProperty(message, 'sharePhoneNumber')) {
 		m.protocolMessage = { type: proto.Message.ProtocolMessage.Type.SHARE_PHONE_NUMBER }
+	} else if (hasNonNullishProperty(message, 'placeholder')) {
+		// Restricted-chat placeholder (masked linked devices).
+		const ph = message.placeholder === true ? {} : message.placeholder
+		m.placeholderMessage = { type: ph.type ?? proto.Message.PlaceholderMessage.PlaceholderType.MASK_LINKED_DEVICES }
 	} else if (hasNonNullishProperty(message, 'requestPhoneNumber')) {
 		m.requestPhoneNumberMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
@@ -1259,6 +1352,16 @@ export const generateWAMessageContent = async (message, options) => {
 		}
 	} else {
 		m = await prepareWAMessageMedia(message, options)
+	}
+
+	// HD dual upload: standard media as the main message, HD copy attached as
+	// associatedChildMessage so capable clients can fetch the high-quality one.
+	const hdMedia = message.hd ?? message.hdImage ?? message.hdVideo
+	if (hdMedia && (m.imageMessage || m.videoMessage)) {
+		const hdType = m.videoMessage ? 'video' : 'image'
+		const hdContent = hdMedia && typeof hdMedia === 'object' && (hdMedia.image || hdMedia.video) ? hdMedia : { [hdType]: hdMedia }
+		const hdPrepared = await prepareWAMessageMedia(hdContent, options)
+		m.associatedChildMessage = { message: hdPrepared }
 	}
 
 	if (hasNonNullishProperty(message, 'buttons')) {
@@ -1789,3 +1892,9 @@ export const shouldIncludeBizBinaryNode = message =>
 	!!(message.buttonsMessage || message.listMessage || message.templateMessage || (message.interactiveMessage && (message.interactiveMessage.nativeFlowMessage || message.interactiveMessage.carouselMessage)))
 
 export { AssociationType }
+
+
+export const isPlaceholderMessage = message => {
+	const content = normalizeMessageContent(message?.message ?? message)
+	return !!content?.placeholderMessage
+}

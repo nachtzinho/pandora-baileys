@@ -150,6 +150,18 @@ export const makeMessageBuilderSocket = (config) => {
         return full
     }
 
+    // requestLocation / offer / poll vote / event response / keep message
+    result.requestLocation = (jid, textOrOpts = {}, options = {}) =>
+        result.sendMessage(jid, { requestLocation: typeof textOrOpts === 'string' ? { text: textOrOpts } : textOrOpts }, options)
+    result.sendRequestLocation = result.requestLocation
+    result.sendOffer = (jid, offer, options = {}) => result.sendMessage(jid, { offer }, options)
+    result.sendPollVote = (jid, pollVote, options = {}) => result.sendMessage(jid, { pollVote }, options)
+    result.sendEventResponse = (jid, eventResponse, options = {}) => result.sendMessage(jid, { eventResponse }, options)
+    result.keepMessage = (jid, key, keep = true, options = {}) =>
+        result.sendMessage(jid, { keepMessage: { key, keep } }, options)
+    // Album (works in groups too: parent albumMessage + associated children)
+    result.sendAlbum = (jid, items, options = {}) => result.sendMessage(jid, { albumMessage: items }, options)
+
     // sendStatus — send to status@broadcast with statusJidList
     result.sendStatus = async (content, options = {}) => {
         const provided = [...new Set((options.statusJidList || content?.statusJidList || sock.statusJidList || []).filter(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)))]

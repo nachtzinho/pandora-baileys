@@ -291,7 +291,7 @@ export const makeSocket = config => {
 	// Sisa pairing yang tidak pernah selesai bukan sesi login: requestPairingCode() mengisi creds.me sementara (name '~')
 	// dan itu ikut tersimpan. Kalau dibiarkan, validateConnection() mengirim LOGIN untuk nomor yang belum terdaftar,
 	// server membalas 401 (loggedOut) dan sesi macet selamanya tanpa pernah meminta pairing lagi.
-	if (isUnfinishedPairing(creds)) {
+	if (isUnfinishedPairing(creds) && !config.resumePairingCode) {
 		logger.info({ me: creds.me?.id }, 'discarding unfinished pairing state from a previous attempt')
 		creds.me = undefined
 		creds.registered = false
@@ -616,7 +616,11 @@ export const makeSocket = config => {
 	/** This method was created by Pandora, and implemented by Pandora */
 	/** hey bro, if you delete this text */
 	/** you are the most cursed human being who likes to claim other people's property 😹🙌🏻 */
-	const requestPairingCode = async (phoneNumber, customPairingCode) => {
+	const requestPairingCode = async (phoneNumber, customPairingCode, pairingOptions = {}) => {
+		if (typeof customPairingCode === 'object' && customPairingCode !== null) {
+			pairingOptions = customPairingCode
+			customPairingCode = pairingOptions.customPairingCode ?? pairingOptions.code
+		}
 		const rawCustom = customPairingCode == null ? '' : String(customPairingCode).replace(/[-\s]/g, '').trim()
 		if (rawCustom && rawCustom.length !== 8) throw new Error('Custom pairing code must be exactly 8 chars')
 		// "+62 812-3456-7890" / "0812..." etc: jid may only contain the digits of the international number
@@ -630,7 +634,10 @@ export const makeSocket = config => {
 		const previous = { me: authState.creds.me, pairingCode: authState.creds.pairingCode }
 
 		let pairingCode
-		if (rawCustom) {
+		if (pairingOptions.resume && authState.creds.pairingCode && authState.creds.me?.id === jidEncode(phone, 's.whatsapp.net')) {
+			// Resumable pairing: reuse the stored code instead of minting a new one.
+			pairingCode = authState.creds.pairingCode
+		} else if (rawCustom) {
 			pairingCode = rawCustom.toUpperCase() // custom code: no prefix
 		} else {
 			const prefix = 'DANZ'
@@ -653,7 +660,7 @@ export const makeSocket = config => {
 							{ tag: 'link_code_pairing_wrapped_companion_ephemeral_pub', attrs: {}, content: await generatePairingKey() },
 							{ tag: 'companion_server_auth_key_pub', attrs: {}, content: authState.creds.noiseKey.public },
 							{ tag: 'companion_platform_id', attrs: {}, content: getCompanionPlatformId(browser) },
-							{ tag: 'companion_platform_display', attrs: {}, content: `${browser[1]} (${browser[0]})` },
+							{ tag: 'companion_platform_display', attrs: {}, content: pairingOptions.displayName || pairingOptions.name || `${browser[1]} (${browser[0]})` },
 							{ tag: 'link_code_pairing_nonce', attrs: {}, content: '0' }
 						]
 					}
@@ -667,6 +674,12 @@ export const makeSocket = config => {
 			throw error
 		}
 		return authState.creds.pairingCode
+	}
+
+	const resumePairingCode = async (pairingOptions = {}) => {
+		const phone = String(authState.creds.me?.id || '').split('@')[0].split(':')[0]
+		if (!phone || !authState.creds.pairingCode) throw new Boom('No stored pairing code to resume', { statusCode: 400 })
+		return requestPairingCode(phone, undefined, { ...pairingOptions, resume: true })
 	}
 
 	async function generatePairingKey() {
@@ -909,6 +922,7 @@ export const makeSocket = config => {
 		digestKeyBundle,
 		rotateSignedPreKey,
 		requestPairingCode,
+		resumePairingCode,
 		updateServerTimeOffset,
 		sendUnifiedSession,
 		wamBuffer: publicWAMBuffer,

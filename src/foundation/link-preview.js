@@ -1,6 +1,95 @@
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
+
 const REGEX_VALID_URL = /^(?:https?:\/\/)[^\s]+$/i
 const DEFAULT_UA = 'Mozilla/5.0 (compatible; baileys-lite link preview)'
 const MAX_BYTES = 1024 * 1024
+
+// ─── SSRF guard ──────────────────────────────────────────────────────────────
+// Link previews fetch attacker-controlled URLs, so every hop must resolve to a
+// public address only. The validated address is pinned into the request lookup
+// so a rebinding DNS answer cannot swap in a private IP between check and
+// connect (TOCTOU).
+const ipv4ToInt = ip => ip.split('.').reduce((acc, part) => ((acc << 8) | Number(part)) >>> 0, 0)
+const IPV4_BLOCKED = [
+	['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+	['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+	['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+	['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]
+].map(([base, bits]) => [ipv4ToInt(base), bits])
+
+export function isPrivateIpAddress(ip) {
+	if (typeof ip !== 'string') return true
+	const version = isIP(ip)
+	if (version === 4) {
+		const value = ipv4ToInt(ip)
+		return IPV4_BLOCKED.some(([base, bits]) => (value >>> (32 - bits)) === (base >>> (32 - bits)))
+	}
+	if (version === 6) {
+		const lower = ip.toLowerCase().split('%')[0]
+		if (lower === '::' || lower === '::1') return true
+		const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
+		if (mapped) return isPrivateIpAddress(mapped[1])
+		const first = parseInt(lower.split(':')[0] || '0', 16)
+		if ((first & 0xfe00) === 0xfc00) return true // fc00::/7 unique local
+		if ((first & 0xffc0) === 0xfe80) return true // fe80::/10 link local
+		if ((first & 0xff00) === 0xff00) return true // ff00::/8 multicast
+		if (lower.startsWith('2001:db8:') || lower === '2001:db8::') return true // documentation
+		if (lower.startsWith('64:ff9b:')) return true // NAT64 well-known prefix
+		return false
+	}
+	return true
+}
+
+const BLOCKED_HOSTNAMES = /(^|\.)(localhost|local|internal|home|lan|intranet|corp)$/i
+
+export async function resolvePublicHost(hostname) {
+	const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase()
+	if (!host || BLOCKED_HOSTNAMES.test(host)) throw new Error(`link-preview: blocked host ${host}`)
+	if (isIP(host)) {
+		if (isPrivateIpAddress(host)) throw new Error(`link-preview: blocked private address ${host}`)
+		return [{ address: host, family: isIP(host) }]
+	}
+	const addresses = await dnsLookup(host, { all: true, verbatim: true })
+	if (!addresses.length) throw new Error(`link-preview: could not resolve ${host}`)
+	for (const { address } of addresses) {
+		if (isPrivateIpAddress(address)) throw new Error(`link-preview: ${host} resolves to a private address`)
+	}
+	return addresses
+}
+
+export async function assertPublicHttpUrl(url) {
+	const parsed = new URL(url)
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('link-preview: only http/https URLs are allowed')
+	if (parsed.username || parsed.password) throw new Error('link-preview: URLs with credentials are not allowed')
+	const addresses = await resolvePublicHost(parsed.hostname)
+	return { url: parsed, addresses }
+}
+
+// One GET with the validated address pinned; redirects are handled by the
+// caller so each hop is revalidated before connecting.
+const pinnedGet = (parsed, addresses, headers, timeout) =>
+	new Promise((resolve, reject) => {
+		const pinned = addresses[0]
+		const requestFn = parsed.protocol === 'https:' ? httpsRequest : httpRequest
+		const req = requestFn(
+			{
+				hostname: parsed.hostname,
+				port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+				path: parsed.pathname + parsed.search,
+				method: 'GET',
+				headers,
+				servername: parsed.protocol === 'https:' && !isIP(parsed.hostname) ? parsed.hostname : undefined,
+				lookup: (_host, opts, cb) => (opts?.all ? cb(null, [{ address: pinned.address, family: pinned.family }]) : cb(null, pinned.address, pinned.family))
+			},
+			res => resolve(res)
+		)
+		req.setTimeout(timeout, () => req.destroy(new Error('link-preview: request timed out')))
+		req.on('error', reject)
+		req.end()
+	})
 
 const NAMED = {
 	amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™', hellip: '…', mdash: '—', ndash: '–',
@@ -179,28 +268,18 @@ const decodeBody = (bytes, contentType) => {
 }
 
 const readBody = async (res, max) => {
-	const reader = res.body?.getReader()
-	if (!reader) return new Uint8Array(await res.arrayBuffer()).subarray(0, max)
 	const chunks = []
 	let total = 0
 	let tail = ''
-	while (total < max) {
-		const { done, value } = await reader.read()
-		if (done) break
+	for await (const chunk of res) {
+		const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
 		chunks.push(value)
 		total += value.length
-		tail = (tail + Buffer.from(value).toString('latin1')).slice(-16)
-		if (/<\/head\s*>/i.test(tail)) break
+		tail = (tail + value.toString('latin1')).slice(-16)
+		if (total >= max || /<\/head\s*>/i.test(tail)) break
 	}
-	reader.cancel().catch(() => {})
-	const buf = new Uint8Array(Math.min(total, max))
-	let o = 0
-	for (const c of chunks) {
-		const take = Math.min(c.length, buf.length - o)
-		buf.set(c.subarray(0, take), o)
-		o += take
-	}
-	return buf
+	res.destroy()
+	return Buffer.concat(chunks).subarray(0, max)
 }
 
 export async function getLinkPreview(text, options = {}) {
@@ -210,21 +289,35 @@ export async function getLinkPreview(text, options = {}) {
 	const { timeout = 3000, followRedirects = 'follow', handleRedirects, maxBytes = MAX_BYTES } = options
 	const headers = { 'user-agent': DEFAULT_UA, accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'accept-language': 'en-US,en;q=0.9', ...(options.headers || {}) }
 
+	// Redirects are always followed manually so every hop passes the SSRF
+	// guard (and the caller's handleRedirects, when given) before connecting.
 	let url = detected
 	let res
+	let currentHeaders = { ...headers }
 	for (let hops = 0; ; hops++) {
-		res = await fetch(url, { headers, redirect: followRedirects === 'manual' ? 'manual' : followRedirects, signal: AbortSignal.timeout(timeout) })
-		if (followRedirects === 'manual' && res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-			const forwarded = new URL(res.headers.get('location'), url).href
-			res.body?.cancel().catch(() => {})
-			if (hops >= 10 || !handleRedirects || !handleRedirects(url, forwarded)) throw new Error('link-preview could not handle redirect')
+		const { url: parsed, addresses } = await assertPublicHttpUrl(url)
+		res = await pinnedGet(parsed, addresses, currentHeaders, timeout)
+		const location = res.headers.location
+		if (res.statusCode >= 300 && res.statusCode < 400 && location) {
+			const forwarded = new URL(location, url).href
+			res.resume()
+			res.destroy()
+			if (followRedirects === 'error') throw new Error('link-preview: redirect not allowed')
+			if (hops >= 10) throw new Error('link-preview: too many redirects')
+			if (handleRedirects && !handleRedirects(url, forwarded)) throw new Error('link-preview could not handle redirect')
+			if (new URL(forwarded).host !== parsed.host) {
+				currentHeaders = { ...currentHeaders }
+				for (const name of Object.keys(currentHeaders)) {
+					if (/^(authorization|cookie)$/i.test(name)) delete currentHeaders[name]
+				}
+			}
 			url = forwarded
 			continue
 		}
 		break
 	}
-	const finalUrl = res.url || url
-	const contentType = (res.headers.get('content-type') || '').toLowerCase()
+	const finalUrl = url
+	const contentType = (res.headers['content-type'] || '').toLowerCase()
 	const type = contentType.split(';')[0].trim()
 	const origin = (() => {
 		try {
@@ -236,11 +329,11 @@ export async function getLinkPreview(text, options = {}) {
 	const defaultFavicons = origin ? [origin + '/favicon.ico'] : []
 
 	if (type.startsWith('image/')) {
-		res.body?.cancel().catch(() => {})
+		res.destroy()
 		return { url: finalUrl, mediaType: 'image', contentType: type, favicons: defaultFavicons }
 	}
 	if (type.startsWith('audio/') || type.startsWith('video/') || type.startsWith('application/') && !type.includes('html') && !type.includes('xml')) {
-		res.body?.cancel().catch(() => {})
+		res.destroy()
 		return { url: finalUrl, mediaType: type.split('/')[0], contentType: type, favicons: defaultFavicons }
 	}
 	if (type && !type.includes('html') && !type.includes('xml') && !type.startsWith('text/')) throw new Error(`link-preview: unsupported content type ${type}`)

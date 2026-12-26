@@ -35,6 +35,8 @@ export const extractGroupMetadata = result => {
 	}
 	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
 	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
+	const suspendedNode = getBinaryNodeChild(group, 'suspended') || getBinaryNodeChild(group, 'suspension')
+	const suspended = !!suspendedNode || group.attrs.suspended === 'true' || group.attrs.suspended === '1'
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
 	return {
 		id: groupId,
@@ -71,7 +73,14 @@ export const extractGroupMetadata = result => {
 			username: attrs.participant_username || attrs.username || undefined,
 			admin: attrs.type || null
 		})),
-		ephemeralDuration: eph ? +eph : undefined
+		ephemeralDuration: eph ? +eph : undefined,
+		suspended,
+		...(suspended
+			? {
+					suspensionReason: suspendedNode?.attrs?.reason || group.attrs.suspension_reason || undefined,
+					suspendedAt: suspendedNode?.attrs?.t ? +suspendedNode.attrs.t : undefined
+				}
+			: {})
 	}
 }
 
@@ -258,7 +267,11 @@ export const makeGroupsSocket = config => {
 			await groupQuery(jid, 'set', [{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }])
 			groupMetadataCache.delete(jid)
 		},
-		groupFetchAllParticipating
+		groupFetchAllParticipating,
+		groupIsSuspended: async jid => {
+			const metadata = await groupMetadata(jid, false)
+			return { jid: metadata.id, suspended: !!metadata.suspended, suspensionReason: metadata.suspensionReason, suspendedAt: metadata.suspendedAt }
+		}
 	})
 }
 
@@ -442,6 +455,14 @@ export const makeNewsletterSocket = config => {
 		},
 		newsletterPinMessages: (jid, serverIds) => executeWMexQuery({ newsletter_id: jid, input: { message_ids: (Array.isArray(serverIds) ? serverIds : [serverIds]).map(String) } }, QueryIds.PIN_MESSAGES ?? 'PIN_MESSAGES', XWAPaths.xwa2_newsletter_pin_messages ?? 'xwa2_newsletter_pin_messages'),
 		newsletterUnpinMessages: (jid, serverIds) => executeWMexQuery({ newsletter_id: jid, input: { message_ids: (Array.isArray(serverIds) ? serverIds : [serverIds]).map(String) } }, QueryIds.UNPIN_MESSAGES ?? 'UNPIN_MESSAGES', XWAPaths.xwa2_newsletter_unpin_messages ?? 'xwa2_newsletter_unpin_messages'),
+		newsletterSendPoll: async (jid, poll, options = {}) => {
+			const userJid = sock.authState?.creds?.me?.id
+			if (!userJid) throw new TypeError('Not authenticated')
+			const messageId = options.messageId || generateMessageTag()
+			const fullMsg = await generateWAMessage(jid, { poll: { selectableCount: 1, ...poll } }, { logger, userJid, upload: sock.waUploadToServer, messageId })
+			await query({ tag: 'message', attrs: { to: jid, id: fullMsg.key.id, type: 'poll' }, content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(fullMsg.message).finish() }] })
+			return fullMsg
+		},
 		newsletterSendPollVote: async (jid, parentServerId, options) => {
 			const { createHash } = await import('node:crypto')
 			const names = Array.isArray(options) ? options : [options]

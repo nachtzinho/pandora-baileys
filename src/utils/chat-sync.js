@@ -352,6 +352,22 @@ export const chatModificationToAppPatch = (mod, jid) => {
 		}
 	} else if ('pin' in mod) {
 		patch = { syncAction: { pinAction: { pinned: !!mod.pin } }, index: ['pin_v1', jid], type: 'regular_low', apiVersion: 5, operation: OP.SET }
+	} else if ('chatAssignment' in mod) {
+		patch = {
+			syncAction: { chatAssignment: { deviceAgentId: mod.chatAssignment?.deviceAgentId ?? mod.chatAssignment ?? '' } },
+			index: ['chat_assignment', jid],
+			type: 'regular_low',
+			apiVersion: 1,
+			operation: OP.SET
+		}
+	} else if ('chatAssignmentOpened' in mod) {
+		patch = {
+			syncAction: { chatAssignmentOpenedStatus: { chatOpened: !!mod.chatAssignmentOpened } },
+			index: ['chat_assignment_opened_status', jid],
+			type: 'regular_low',
+			apiVersion: 1,
+			operation: OP.SET
+		}
 	} else if ('contact' in mod) {
 		patch = { syncAction: { contactAction: mod.contact || {} }, index: ['contact', jid], type: 'critical_unblock_low', apiVersion: 2, operation: mod.contact ? OP.SET : OP.REMOVE }
 	} else if ('disableLinkPreviews' in mod) {
@@ -460,7 +476,13 @@ export const processSyncAction = (syncAction, ev, me, initialSyncOpts, logger) =
 		return lastMsgTimestamp >= chatLastMsgTimestamp
 	}
 
-	if (action?.muteAction) {
+	if (action?.chatAssignment) {
+		ev.emit('chats.update', [{ id, assignedAgentId: action.chatAssignment.deviceAgentId || null }])
+	} else if (action?.chatAssignmentOpenedStatus) {
+		ev.emit('chats.update', [{ id, assignmentChatOpened: !!action.chatAssignmentOpenedStatus.chatOpened }])
+	} else if (action?.pinAction) {
+		ev.emit('chats.update', [{ id, pinned: action.pinAction.pinned ? Date.now() : null }])
+	} else if (action?.muteAction) {
 		ev.emit('chats.update', [{ id, muteEndTime: action.muteAction?.muted ? toNumber(action.muteAction.muteEndTimestamp) : null, conditional: getChatUpdateConditional(id, undefined) }])
 	} else if (action?.archiveChatAction || type === 'archive' || type === 'unarchive') {
 		const archiveAction = action?.archiveChatAction

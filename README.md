@@ -8,7 +8,7 @@
 
 Sem navegador, sem Puppeteer e sem dependências externas.
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.2.20-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.3.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)
@@ -40,7 +40,8 @@ Ela foi pensada para quem faz bot:
 - 🟢 **Status completo** — postar texto/foto/vídeo/áudio, status de grupo, apagar, reagir e marcar como visto.
 - 💾 **Sessão do seu jeito** — pasta de arquivos, arquivo único, SQLite, MongoDB ou Keyv.
 - ⚡ **460 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
-- 🛡️ **Endurecida contra abuso** — reenvio por retry só para quem era destinatário da mensagem, teto de tamanho ao descompactar histórico e nós binários, segredos (chave de mídia, segredo da mensagem) redigidos dos logs e ffmpeg restrito a arquivo/pipe local.
+- 🛡️ **Endurecida contra abuso** — download de mídia só de host `*.whatsapp.net` via https com MAC conferido e redirect limitado, link preview com bloqueio SSRF (IP privado/loopback, revalidado a cada redirect), reenvio por retry só para quem era destinatário, teto ao descompactar histórico/nós binários, segredos redigidos dos logs e ffmpeg restrito a arquivo/pipe local.
+- 🎁 **Novidades 1.3.0** — pedir localização (`requestLocation`), oferta híbrida com countdown + copiar código, votar em enquete e responder evento em chat comum, manter mensagem no chat (keep), pack de figurinhas real até 60, detectar grupo suspenso, atribuir chat a agente, fixar chat, produtos sem timeout, álbum em grupo, placeholder de chat restrito, pairing retomável com nome customizado, upload HD dual, enquete em canal e download progressivo de vídeo.
 - 🔕 **Nada automático escondido** — sem banner, sem seguir canal sozinha, sem reagir sozinha, sem enviar sua mídia para servidor de terceiro e sem chamada externa automática. A biblioteca só fala com o WhatsApp quando o seu código manda.
 
 > ⚠️ **Projeto não oficial.** Não é afiliado ao WhatsApp nem à Meta. Use por sua conta e risco, de preferência testando primeiro num número secundário. Automação pode violar os Termos de Serviço do WhatsApp e resultar em banimento do número.

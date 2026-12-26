@@ -114,6 +114,38 @@ export function hmacSign(buffer, key, variant = 'sha256') {
 	return createHmac(variant, key).update(buffer).digest()
 }
 
+const deriveAddOnKey = (encKey, msgId, creatorJid, actorJid, label) => {
+	const sign = Buffer.concat([Buffer.from(msgId), Buffer.from(creatorJid), Buffer.from(actorJid), Buffer.from(label), new Uint8Array([1])])
+	const key0 = hmacSign(encKey, new Uint8Array(32), 'sha256')
+	return hmacSign(sign, key0, 'sha256')
+}
+
+// selectedOptions: option names (hashed here) or precomputed 32-byte hashes.
+export function encryptPollVote({ selectedOptions }, { pollCreatorJid, pollMsgId, pollEncKey, voterJid }) {
+	if (!pollEncKey?.length) throw new Boom('encryptPollVote: poll messageSecret is required', { statusCode: 400 })
+	const hashes = (selectedOptions || []).map(option =>
+		Buffer.isBuffer(option) || option instanceof Uint8Array ? Buffer.from(option) : createHash('sha256').update(String(option), 'utf-8').digest()
+	)
+	const plaintext = proto.Message.PollVoteMessage.encode({ selectedOptions: hashes }).finish()
+	const encIv = randomBytes(12)
+	const key = deriveAddOnKey(pollEncKey, pollMsgId, pollCreatorJid, voterJid, 'Poll Vote')
+	const encPayload = aesEncryptGCM(plaintext, key, encIv, Buffer.from(`${pollMsgId}\u0000${voterJid}`))
+	return { encPayload, encIv }
+}
+
+export function encryptEventResponse({ response, extraGuestCount }, { eventCreatorJid, eventMsgId, eventEncKey, responderJid }) {
+	if (!eventEncKey?.length) throw new Boom('encryptEventResponse: event messageSecret is required', { statusCode: 400 })
+	const plaintext = proto.Message.EventResponseMessage.encode({
+		response,
+		timestampMs: Date.now(),
+		...(extraGuestCount !== undefined ? { extraGuestCount } : {})
+	}).finish()
+	const encIv = randomBytes(12)
+	const key = deriveAddOnKey(eventEncKey, eventMsgId, eventCreatorJid, responderJid, 'Event Response')
+	const encPayload = aesEncryptGCM(plaintext, key, encIv, Buffer.from(`${eventMsgId}\u0000${responderJid}`))
+	return { encPayload, encIv }
+}
+
 export function sha256(buffer) {
 	return createHash('sha256').update(buffer).digest()
 }

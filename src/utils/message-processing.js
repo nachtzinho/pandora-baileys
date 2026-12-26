@@ -25,6 +25,7 @@ import {
 	jidNormalizedUser
 } from '../binary/wa-binary.js'
 import { aesDecryptGCM, hmacSign, getKeyAuthor, toNumber, generateMessageIDV2 } from './wa-protocol-core.js'
+export { encryptPollVote, encryptEventResponse } from './wa-protocol-core.js'
 import { getContentType, normalizeMessageContent } from './message-compose.js'
 import { downloadContentFromMessage, getStream, getUrlFromDirectPath } from './media.js'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './auth-state-core.js'

@@ -453,6 +453,9 @@ export const makeChatsSocket = config => {
 	const removeChatLabel = (jid, labelId) => chatModify({ removeChatLabel: { labelId } }, jid)
 	const addMessageLabel = (jid, messageId, labelId) => chatModify({ addMessageLabel: { messageId, labelId } }, jid)
 	const removeMessageLabel = (jid, messageId, labelId) => chatModify({ removeMessageLabel: { messageId, labelId } }, jid)
+	const pinChat = (jid, pin = true) => chatModify({ pin: !!pin }, jid)
+	const assignChatToAgent = (jid, deviceAgentId) => chatModify({ chatAssignment: { deviceAgentId: deviceAgentId ?? '' } }, jid)
+	const setChatAssignmentOpened = (jid, opened = true) => chatModify({ chatAssignmentOpened: !!opened }, jid)
 	const addOrEditQuickReply = quickReply => chatModify({ quickReply }, '')
 	const removeQuickReply = timestamp => chatModify({ quickReply: { timestamp, deleted: true } }, '')
 	const executeInitQueries = async () => {
@@ -687,6 +690,9 @@ export const makeChatsSocket = config => {
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,
+		pinChat,
+		assignChatToAgent,
+		setChatAssignmentOpened,
 		cleanDirtyBits,
 		addOrEditContact,
 		removeContact,

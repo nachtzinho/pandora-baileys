@@ -145,7 +145,7 @@ export const makeBusinessSocket = (config) => {
             ]
         });
     };
-    const getCatalog = async ({ jid, limit, cursor }) => {
+    const getCatalog = async ({ jid, limit, cursor, timeoutMs = 0 }) => {
         jid = jid || authState.creds.me?.id;
         jid = jidNormalizedUser(jid);
         const queryParamNodes = [
@@ -189,10 +189,10 @@ export const makeBusinessSocket = (config) => {
                     content: queryParamNodes
                 }
             ]
-        });
+        }, timeoutMs);
         return parseCatalogNode(result);
     };
-    const getCollections = async (jid, limit = 51) => {
+    const getCollections = async (jid, limit = 51, timeoutMs = 0) => {
         jid = jid || authState.creds.me?.id;
         jid = jidNormalizedUser(jid);
         const result = await query({
@@ -233,7 +233,7 @@ export const makeBusinessSocket = (config) => {
                     ]
                 }
             ]
-        });
+        }, timeoutMs);
         return parseCollectionsNode(result);
     };
     const getOrderDetails = async (orderId, tokenBase64) => {
@@ -280,7 +280,7 @@ export const makeBusinessSocket = (config) => {
         });
         return parseOrderDetailsNode(result);
     };
-    const productUpdate = async (productId, update) => {
+    const productUpdate = async (productId, update, timeoutMs = 0) => {
         update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer);
         const editNode = toProductNode(productId, update);
         const result = await query({
@@ -309,12 +309,12 @@ export const makeBusinessSocket = (config) => {
                     ]
                 }
             ]
-        });
+        }, timeoutMs);
         const productCatalogEditNode = getBinaryNodeChild(result, 'product_catalog_edit');
         const productNode = getBinaryNodeChild(productCatalogEditNode, 'product');
         return parseProductNode(productNode);
     };
-    const productCreate = async (create) => {
+    const productCreate = async (create, timeoutMs = 0) => {
 
         create.isHidden = !!create.isHidden;
         create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer);
@@ -345,12 +345,12 @@ export const makeBusinessSocket = (config) => {
                     ]
                 }
             ]
-        });
+        }, timeoutMs);
         const productCatalogAddNode = getBinaryNodeChild(result, 'product_catalog_add');
         const productNode = getBinaryNodeChild(productCatalogAddNode, 'product');
         return parseProductNode(productNode);
     };
-    const productDelete = async (productIds) => {
+    const productDelete = async (productIds, timeoutMs = 0) => {
         const result = await query({
             tag: 'iq',
             attrs: {
@@ -375,7 +375,7 @@ export const makeBusinessSocket = (config) => {
                     }))
                 }
             ]
-        });
+        }, timeoutMs);
         const productCatalogDelNode = getBinaryNodeChild(result, 'product_catalog_delete');
         return {
             deleted: +(productCatalogDelNode?.attrs.deleted_count || 0)

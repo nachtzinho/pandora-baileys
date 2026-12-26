@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { audioDuration } from '../foundation/audio-duration.js'
 import { decodeChannel0, waveformFromSamples } from '../foundation/audio-samples.js'
-import { getLinkPreview } from '../foundation/link-preview.js'
+import { assertPublicHttpUrl, getLinkPreview } from '../foundation/link-preview.js'
 import * as Crypto from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
@@ -365,111 +365,129 @@ export async function generateThumbnail(file, mediaType, options) {
 	return { thumbnail, originalImageDimensions }
 }
 
-const getHttpStreamNode = (url, options = {}, redirectCount = 0) =>
-	new Promise((resolve, reject) => {
-		if (redirectCount > 5) return reject(new Boom(`Too many redirects fetching ${url}`, { statusCode: 310, data: { url } }))
-		let parsedUrl
-		try {
-			parsedUrl = new URL(url.toString())
-		} catch (err) {
-			return reject(err)
-		}
-		const isHttps = parsedUrl.protocol === 'https:'
-		const importMod = isHttps ? import('node:https') : import('node:http')
-		importMod.then(httpModule => {
-			const hdrs = options.headers
-				? Array.isArray(options.headers)
-					? Object.fromEntries(options.headers)
-					: { ...options.headers }
-				: {}
-			const idleTimeoutMs = typeof options.timeout === 'number' ? options.timeout : 60_000
-			let settled = false
-			const req = httpModule.request(
-				{
-					hostname: parsedUrl.hostname,
-					port: parsedUrl.port || (isHttps ? 443 : 80),
-					path: parsedUrl.pathname + parsedUrl.search,
-					method: 'GET',
-					headers: hdrs,
-					agent: options.agent
-				},
-				res => {
-					const status = res.statusCode || 0
-					if (status >= 300 && status < 400 && res.headers.location) {
-						res.resume()
-						const nextUrl = new URL(res.headers.location, parsedUrl).toString()
-						settled = true
-						resolve(getHttpStreamNode(nextUrl, options, redirectCount + 1))
-						return
-					}
-					if (status < 200 || status >= 400) {
-						res.resume()
-						settled = true
-						reject(new Boom(`Failed to fetch stream from ${url}`, { statusCode: status, data: { url } }))
-						return
-					}
-					const contentLengthHeader = res.headers['content-length']
-					const expectedLength = contentLengthHeader !== undefined ? Number(contentLengthHeader) : undefined
-					res._httpStatusCode = status
-					res._expectedLength = Number.isFinite(expectedLength) ? expectedLength : undefined
-					res._contentRange = res.headers['content-range']
-					res._aborted = false
+const MAX_HTTP_REDIRECTS = 5
 
-					if (idleTimeoutMs > 0) {
-						res.setTimeout(idleTimeoutMs, () => {
-							const timeoutErr = new Boom(`Download stalled (no data for ${idleTimeoutMs}ms)`, { statusCode: 408, data: { url } })
-							res.destroy(timeoutErr)
-						})
-					}
-					res.once('aborted', () => {
-						res._aborted = true
-					})
-					res.once('close', () => {
-						// Only treat close as premature truncation if the HTTP parser did NOT receive a complete response
-						if (!res.complete && !res.errored) {
-							res._aborted = true
-							const truncErr = new Boom('Download stream closed prematurely', {
-								statusCode: 503,
-								data: { url, expectedLength }
-							})
-							res.destroy(truncErr)
+const stripSensitiveHeaders = headers => {
+	const out = { ...headers }
+	for (const name of Object.keys(out)) {
+		if (/^(authorization|cookie)$/i.test(name)) delete out[name]
+	}
+	return out
+}
+
+const normalizeHeaders = headers =>
+	!headers ? {} : Array.isArray(headers) ? Object.fromEntries(headers) : { ...headers }
+
+// options.validateUrl(url) may throw to veto a hop (e.g. media hosts);
+// options.ssrfGuard additionally requires a public address and pins it.
+const getHttpStreamNode = async (url, options = {}, redirectCount = 0) => {
+	if (redirectCount > MAX_HTTP_REDIRECTS) throw new Boom(`Too many redirects fetching ${url}`, { statusCode: 310, data: { url } })
+	const parsedUrl = new URL(url.toString())
+	if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') throw new Boom(`Unsupported protocol ${parsedUrl.protocol}`, { statusCode: 400, data: { url } })
+	if (options.validateUrl) options.validateUrl(parsedUrl)
+	let pinned
+	if (options.ssrfGuard) pinned = (await assertPublicHttpUrl(parsedUrl.href)).addresses[0]
+	const isHttps = parsedUrl.protocol === 'https:'
+	const httpModule = isHttps ? await import('node:https') : await import('node:http')
+	const hdrs = normalizeHeaders(options.headers)
+	const idleTimeoutMs = typeof options.timeout === 'number' ? options.timeout : 60_000
+	return new Promise((resolve, reject) => {
+		let settled = false
+		const req = httpModule.request(
+			{
+				hostname: parsedUrl.hostname,
+				port: parsedUrl.port || (isHttps ? 443 : 80),
+				path: parsedUrl.pathname + parsedUrl.search,
+				method: 'GET',
+				headers: hdrs,
+				agent: options.agent,
+				...(pinned
+					? {
+							servername: isHttps ? parsedUrl.hostname : undefined,
+							lookup: (_host, opts, cb) => (opts?.all ? cb(null, [{ address: pinned.address, family: pinned.family }]) : cb(null, pinned.address, pinned.family))
 						}
+					: {})
+			},
+			res => {
+				const status = res.statusCode || 0
+				if (status >= 300 && status < 400 && res.headers.location) {
+					res.resume()
+					res.destroy()
+					if (redirectCount >= MAX_HTTP_REDIRECTS) {
+						settled = true
+						reject(new Boom(`Too many redirects fetching ${url}`, { statusCode: 310, data: { url } }))
+						return
+					}
+					let nextUrl
+					try {
+						nextUrl = new URL(res.headers.location, parsedUrl)
+					} catch (err) {
+						settled = true
+						reject(err)
+						return
+					}
+					const nextHeaders = nextUrl.host === parsedUrl.host ? hdrs : stripSensitiveHeaders(hdrs)
+					settled = true
+					resolve(getHttpStreamNode(nextUrl.toString(), { ...options, headers: nextHeaders }, redirectCount + 1))
+					return
+				}
+				if (status < 200 || status >= 400) {
+					res.resume()
+					settled = true
+					reject(new Boom(`Failed to fetch stream from ${url}`, { statusCode: status, data: { url } }))
+					return
+				}
+				const contentLengthHeader = res.headers['content-length']
+				const expectedLength = contentLengthHeader !== undefined ? Number(contentLengthHeader) : undefined
+				res._httpStatusCode = status
+				res._expectedLength = Number.isFinite(expectedLength) ? expectedLength : undefined
+				res._contentRange = res.headers['content-range']
+				res._aborted = false
+				if (idleTimeoutMs > 0) {
+					res.setTimeout(idleTimeoutMs, () => {
+						res.destroy(new Boom(`Download stalled (no data for ${idleTimeoutMs}ms)`, { statusCode: 408, data: { url } }))
 					})
-					settled = true
-					resolve(res)
 				}
-			)
-
-			const onAbort = () => {
-				const abortErr = options.signal?.reason || new Boom('Download aborted', { statusCode: 499, data: { url } })
-				req.destroy(abortErr)
-				if (!settled) {
-					settled = true
-					reject(abortErr)
-				}
-			}
-			if (options.signal) {
-				if (options.signal.aborted) return onAbort()
-				options.signal.addEventListener('abort', onAbort, { once: true })
-				req.once('close', () => options.signal?.removeEventListener('abort', onAbort))
-			}
-
-			if (idleTimeoutMs > 0) {
-				req.setTimeout(idleTimeoutMs, () => {
-					const timeoutErr = new Boom(`HTTP request idle timeout after ${idleTimeoutMs}ms`, { statusCode: 408, data: { url } })
-					req.destroy(timeoutErr)
+				res.once('aborted', () => {
+					res._aborted = true
 				})
+				res.once('close', () => {
+					if (!res.complete && !res.errored) {
+						res._aborted = true
+						res.destroy(new Boom('Download stream closed prematurely', { statusCode: 503, data: { url, expectedLength } }))
+					}
+				})
+				settled = true
+				resolve(res)
 			}
-
-			req.on('error', err => {
-				if (!settled) {
-					settled = true
-					reject(err)
-				}
+		)
+		const onAbort = () => {
+			const abortErr = options.signal?.reason || new Boom('Download aborted', { statusCode: 499, data: { url } })
+			req.destroy(abortErr)
+			if (!settled) {
+				settled = true
+				reject(abortErr)
+			}
+		}
+		if (options.signal) {
+			if (options.signal.aborted) return onAbort()
+			options.signal.addEventListener('abort', onAbort, { once: true })
+			req.once('close', () => options.signal?.removeEventListener('abort', onAbort))
+		}
+		if (idleTimeoutMs > 0) {
+			req.setTimeout(idleTimeoutMs, () => {
+				req.destroy(new Boom(`HTTP request idle timeout after ${idleTimeoutMs}ms`, { statusCode: 408, data: { url } }))
 			})
-			req.end()
-		}).catch(reject)
+		}
+		req.on('error', err => {
+			if (!settled) {
+				settled = true
+				reject(err)
+			}
+		})
+		req.end()
 	})
+}
 
 export const getHttpStream = async (url, options = {}) => {
 	// Use Node native http/https in Node runtime unless a custom undici dispatcher is supplied;
@@ -477,19 +495,38 @@ export const getHttpStream = async (url, options = {}) => {
 	if (isNodeRuntime() && !options.dispatcher) {
 		return getHttpStreamNode(url, options)
 	}
-	const response = await fetch(url.toString(), {
-		dispatcher: options.dispatcher,
-		method: 'GET',
-		headers: options.headers,
-		signal: options.signal
-	})
-	if (!response.ok) throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
-	const stream = response.body instanceof Readable ? response.body : Readable.fromWeb(response.body)
-	stream._httpStatusCode = response.status
-	const len = response.headers.get('content-length')
-	stream._expectedLength = len ? Number(len) : undefined
-	stream._contentRange = response.headers.get('content-range')
-	return stream
+	// Fetch path: follow redirects manually so validateUrl/ssrfGuard and the
+	// redirect cap apply to every hop instead of trusting fetch defaults.
+	let currentUrl = url.toString()
+	let headers = normalizeHeaders(options.headers)
+	for (let hops = 0; ; hops++) {
+		const parsed = new URL(currentUrl)
+		if (options.validateUrl) options.validateUrl(parsed)
+		if (options.ssrfGuard) await assertPublicHttpUrl(parsed.href)
+		const response = await fetch(currentUrl, {
+			dispatcher: options.dispatcher,
+			method: 'GET',
+			headers,
+			signal: options.signal,
+			redirect: 'manual'
+		})
+		const location = response.headers.get('location')
+		if (response.status >= 300 && response.status < 400 && location) {
+			await response.body?.cancel().catch(() => {})
+			if (hops >= MAX_HTTP_REDIRECTS) throw new Boom(`Too many redirects fetching ${url}`, { statusCode: 310, data: { url } })
+			const next = new URL(location, parsed)
+			if (next.host !== parsed.host) headers = stripSensitiveHeaders(headers)
+			currentUrl = next.toString()
+			continue
+		}
+		if (!response.ok) throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
+		const stream = response.body instanceof Readable ? response.body : Readable.fromWeb(response.body)
+		stream._httpStatusCode = response.status
+		const len = response.headers.get('content-length')
+		stream._expectedLength = len ? Number(len) : undefined
+		stream._contentRange = response.headers.get('content-range')
+		return stream
+	}
 }
 
 export const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts } = {}) => {
@@ -563,9 +600,42 @@ export const encryptedStream = async (media, mediaType, { logger, saveOriginalFi
 
 export const DEF_MEDIA_HOST = 'mmg.whatsapp.net'
 const AES_CHUNK_SIZE = 16
+const MEDIA_MAC_LENGTH = 10
 const toSmallestChunkSize = num => Math.floor(num / AES_CHUNK_SIZE) * AES_CHUNK_SIZE
 
-export const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => `https://${host}${directPath}`
+// Media host/directPath come from the (untrusted) message. Only https on a
+// *.whatsapp.net host is ever fetched, so a crafted message cannot point the
+// downloader at an internal or third-party address.
+export const isWhatsAppMediaHost = hostname => {
+	const host = String(hostname || '').toLowerCase()
+	return host === 'whatsapp.net' || host.endsWith('.whatsapp.net')
+}
+
+export const assertWhatsAppMediaUrl = url => {
+	const parsed = url instanceof URL ? url : new URL(String(url))
+	if (parsed.protocol !== 'https:') throw new Boom('Media download must use https', { statusCode: 400 })
+	if (parsed.username || parsed.password) throw new Boom('Media download URL must not carry credentials', { statusCode: 400 })
+	if (parsed.port && parsed.port !== '443') throw new Boom('Media download must use the default https port', { statusCode: 400 })
+	if (!isWhatsAppMediaHost(parsed.hostname)) throw new Boom(`Refusing media download from non-WhatsApp host ${parsed.hostname}`, { statusCode: 400 })
+	return parsed
+}
+
+export const validateMediaDirectPath = directPath => {
+	if (typeof directPath !== 'string' || !directPath.startsWith('/') || directPath.startsWith('//')) {
+		throw new Boom('Invalid media directPath', { statusCode: 400 })
+	}
+	if (/[\\\s#]/.test(directPath) || directPath.split('?')[0].split('/').includes('..')) {
+		throw new Boom('Invalid media directPath', { statusCode: 400 })
+	}
+	return directPath
+}
+
+export const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => {
+	validateMediaDirectPath(directPath)
+	const hostname = String(host || DEF_MEDIA_HOST).toLowerCase()
+	if (!isWhatsAppMediaHost(hostname)) throw new Boom(`Refusing media download from non-WhatsApp host ${hostname}`, { statusCode: 400 })
+	return `https://${hostname}${directPath}`
+}
 
 // Some media messages carry a placeholder `url` on `a.whatsapp.net` which does not resolve.
 const PLACEHOLDER_MEDIA_HOST = 'a.whatsapp.net'
@@ -573,20 +643,38 @@ const PLACEHOLDER_MEDIA_HOST = 'a.whatsapp.net'
 const extractHost = url => {
 	if (!url) return undefined
 	try {
-		const host = new URL(url).host
-		return host === PLACEHOLDER_MEDIA_HOST ? undefined : host
+		const parsed = new URL(url)
+		if (parsed.hostname === PLACEHOLDER_MEDIA_HOST) return undefined
+		// A hostile host in the message is ignored in favour of the default
+		// media host; the directPath still identifies the object.
+		return isWhatsAppMediaHost(parsed.hostname) && !parsed.port ? parsed.hostname : undefined
 	} catch {
 		return undefined
 	}
 }
 
 export const downloadContentFromMessage = async ({ mediaKey, directPath, url }, type, opts = {}) => {
-
-	const fallbackHost = opts.host ?? extractHost(url)
-	const downloadUrl = directPath ? getUrlFromDirectPath(directPath, fallbackHost) : url
+	let downloadUrl
+	if (directPath) {
+		downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? extractHost(url) ?? DEF_MEDIA_HOST)
+	} else if (url) {
+		downloadUrl = assertWhatsAppMediaUrl(url).href
+	}
 	if (!downloadUrl) throw new Boom('No valid media URL or directPath present in message', { statusCode: 400 })
 	const keys = await getMediaKeys(mediaKey, type)
 	return downloadEncryptedContent(downloadUrl, keys, opts)
+}
+
+// Progressive/range download (e.g. stream a video while it downloads):
+// startByte/endByte select a plaintext byte range; onProgress reports bytes.
+export const downloadContentRangeFromMessage = async (message, type, { startByte = 0, endByte, onProgress, ...opts } = {}) => {
+	const { mediaKey, directPath, url } = message
+	let downloadUrl
+	if (directPath) downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? extractHost(url) ?? DEF_MEDIA_HOST)
+	else if (url) downloadUrl = assertWhatsAppMediaUrl(url).href
+	if (!downloadUrl) throw new Boom('No valid media URL or directPath present in message', { statusCode: 400 })
+	const keys = await getMediaKeys(mediaKey, type)
+	return downloadEncryptedContent(downloadUrl, keys, { ...opts, startByte, endByte, onProgress })
 }
 
 const waitForStreamDrain = stream =>
@@ -612,7 +700,8 @@ const isNonRetryableHttpStatus = err => {
 	return status >= 400 && status < 500 && status !== 408 && status !== 429
 }
 
-export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startByte, endByte, options, maxRetries = 8 } = {}) => {
+export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv, macKey }, { startByte, endByte, options, maxRetries = 8, onProgress } = {}) => {
+	assertWhatsAppMediaUrl(downloadUrl)
 	let bytesFetched = 0
 	let startChunk = 0
 	let firstBlockIsIV = false
@@ -641,7 +730,7 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 	}
 
 	// Open the initial request eagerly so callers awaiting downloadContentFromMessage receive HTTP 404/410 errors immediately
-	let initialStream = await getHttpStream(downloadUrl, { ...(options || {}), headers: makeRequestHeaders(startChunk) })
+	let initialStream = await getHttpStream(downloadUrl, { ...(options || {}), headers: makeRequestHeaders(startChunk), validateUrl: assertWhatsAppMediaUrl })
 
 	const output = new PassThrough()
 	let activeFetched = initialStream
@@ -655,8 +744,13 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 			outSlice = bytes.subarray(start, end)
 			bytesFetched += bytes.length
 		}
-		if (outSlice.length > 0 && !output.write(outSlice)) {
-			await waitForStreamDrain(output)
+		if (outSlice.length > 0) {
+			if (onProgress) {
+				try {
+					onProgress(outSlice.length)
+				} catch {}
+			}
+			if (!output.write(outSlice)) await waitForStreamDrain(output)
 		}
 	}
 
@@ -674,6 +768,10 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 		let pendingPlainTail = null
 		let remainingBytes = Buffer.alloc(0)
 		let retryCount = 0
+		// Full downloads verify the trailing 10-byte MAC (HMAC-SHA256 over
+		// iv + ciphertext). Partial range downloads cannot, and skip it.
+		const verifyMac = !!macKey && !startByte && !endByte
+		const macHmac = verifyMac ? Crypto.createHmac('sha256', macKey).update(iv) : null
 
 		const emitDecrypted = async plain => {
 			if (!plain || plain.length === 0) return
@@ -698,7 +796,7 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 			try {
 				if (!fetched) {
 					const headers = makeRequestHeaders(currentOffset)
-					fetched = await getHttpStream(downloadUrl, { ...(options || {}), headers })
+					fetched = await getHttpStream(downloadUrl, { ...(options || {}), headers, validateUrl: assertWhatsAppMediaUrl })
 					activeFetched = fetched
 					if (currentOffset > 0 && fetched._httpStatusCode === 200) {
 						skipBytes = currentOffset
@@ -743,6 +841,7 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 						if (data.length > 0) {
 							lastCipherBlock = Buffer.from(data.subarray(data.length - AES_CHUNK_SIZE))
 							currentOffset += data.length
+							if (macHmac) macHmac.update(data)
 							await emitDecrypted(aes.update(data))
 						}
 					}
@@ -757,6 +856,12 @@ export const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, {
 				}
 				if (!aes) {
 					throw new Boom('Media download stream ended with insufficient data to decrypt', { statusCode: 416 })
+				}
+				if (macHmac) {
+					const expectedMac = macHmac.digest().subarray(0, MEDIA_MAC_LENGTH)
+					if (remainingBytes.length !== MEDIA_MAC_LENGTH || !Crypto.timingSafeEqual(expectedMac, remainingBytes)) {
+						throw new Boom('Media download MAC verification failed', { statusCode: 400 })
+					}
 				}
 				const finalRemainder = aes.final()
 				if (finalRemainder?.length) await emitDecrypted(finalRemainder)
@@ -818,8 +923,11 @@ const isNodeRuntime = () =>
 	typeof process !== 'undefined' && process.versions?.node !== null && typeof process.versions.bun === 'undefined' && typeof globalThis.Deno === 'undefined'
 
 export const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs, agent }, redirectCount = 0) => {
-	if (redirectCount > 5) throw new Error('Too many redirects')
+	if (redirectCount > MAX_HTTP_REDIRECTS) throw new Error('Too many redirects')
 	const parsedUrl = new URL(url)
+	// Upload URLs carry auth in the query; only ever follow a redirect to
+	// https on a WhatsApp media host (or the same host we started on).
+	if (redirectCount > 0 && parsedUrl.protocol !== 'https:') throw new Error('Refusing upload redirect to non-https URL')
 	const httpModule = parsedUrl.protocol === 'https:' ? await import('node:https') : await import('node:http')
 	const fileStats = await fs.stat(filePath)
 	const fileSize = fileStats.size
@@ -837,8 +945,14 @@ export const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs, ag
 			res => {
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume()
-					const newUrl = new URL(res.headers.location, url).toString()
-					resolve(uploadWithNodeHttp({ url: newUrl, filePath, headers, timeoutMs, agent }, redirectCount + 1))
+					res.destroy()
+					if (redirectCount >= MAX_HTTP_REDIRECTS) return reject(new Error('Too many redirects'))
+					const next = new URL(res.headers.location, url)
+					if (next.protocol !== 'https:' || (!isWhatsAppMediaHost(next.hostname) && next.host !== parsedUrl.host)) {
+						return reject(new Error(`Refusing upload redirect to ${next.host}`))
+					}
+					const nextHeaders = next.host === parsedUrl.host ? headers : stripSensitiveHeaders(normalizeHeaders(headers))
+					resolve(uploadWithNodeHttp({ url: next.toString(), filePath, headers: nextHeaders, timeoutMs, agent }, redirectCount + 1))
 					return
 				}
 				let body = ''
@@ -1010,7 +1124,8 @@ export const getStatusCodeForMediaRetry = code => MEDIA_RETRY_STATUS_MAP[code]
 const THUMBNAIL_WIDTH_PX = 192
 
 const getCompressedJpegThumbnail = async (url, { thumbnailWidth, fetchOpts }) => {
-	const stream = await getHttpStream(url, fetchOpts)
+	// og:image URL is attacker-controlled: same SSRF guard as the preview.
+	const stream = await getHttpStream(url, { ...fetchOpts, ssrfGuard: true })
 	return extractImageThumb(stream, thumbnailWidth)
 }
 
@@ -1055,7 +1170,7 @@ export const getUrlInfo = async (text, opts = { thumbnailWidth: THUMBNAIL_WIDTH_
 				const { prepareWAMessageMedia } = await import('./message-compose.js')
 				const { imageMessage } = await prepareWAMessageMedia(
 					{ image: { url: image } },
-					{ upload: opts.uploadImage, mediaTypeOverride: 'thumbnail-link', options: opts.fetchOpts }
+					{ upload: opts.uploadImage, mediaTypeOverride: 'thumbnail-link', options: { ...opts.fetchOpts, ssrfGuard: true } }
 				)
 				urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : undefined
 				urlInfo.highQualityThumbnail = imageMessage || undefined

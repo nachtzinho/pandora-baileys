@@ -200,7 +200,7 @@ export async function handleNativeFlow(sock, jid, content, opts = {}) {
     const rawButtons = content.nativeFlow ?? content.interactiveButtons
     const resolved = resolveNativeFlowButtons(rawButtons)
     const offerParams = content.offerText
-        ? { limited_time_offer: { text: content.offerText, url: content.offerUrl || '', copy_code: content.offerCode || '', expiration_time: content.offerExpiration ? Math.floor(content.offerExpiration / 1000) : 0 } }
+        ? { limited_time_offer: { text: content.offerText, url: content.offerUrl || '', copy_code: content.offerCode || '', expiration_time: content.offerExpiration ? Math.floor(content.offerExpiration > 4102444800 ? content.offerExpiration / 1000 : content.offerExpiration) : 0 } }
         : {}
     const messageParams = { ...offerParams }
     if (content.optionText) messageParams.bottom_sheet = { in_thread_buttons_limit: 1, divider_indices: Array.from({ length: resolved.length }, (_, i) => i), list_title: content.optionTitle || content.optionText, button_title: content.optionText }
@@ -288,7 +288,18 @@ export class Button {
     setDocument(url, fileName = 'file', opts = {}) { this.#header = { _headerType: proto.Message.ButtonsMessage?.HeaderType?.DOCUMENT, documentMessage: { url, fileName, ...opts } }; return this }
     setText(text) { this.#header = { _headerType: proto.Message.ButtonsMessage?.HeaderType?.TEXT, text }; return this }
     setParams(p) { this.#params = p; return this }
-    setLimitedTimeOffer(exp) { this.#params.limited_time_offer = { expiration_time_ms: exp }; return this }
+    setLimitedTimeOffer(exp) {
+        const offer = typeof exp === 'object' && exp !== null ? exp : { expiration: exp }
+        const raw = offer.expiration ?? offer.expirationTime ?? offer.expiration_time ?? 0
+        this.#params.limited_time_offer = {
+            ...(offer.text ? { text: offer.text } : {}),
+            ...(offer.url ? { url: offer.url } : {}),
+            copy_code: offer.copyCode ?? offer.code ?? offer.copy_code ?? '',
+            expiration_time: raw ? Math.floor(raw > 4102444800 ? raw / 1000 : raw) : 0
+        }
+        return this
+    }
+    requestLocation(text = 'Send location') { return this.#addNative('send_location', { display_text: text }) }
     setBottomSheet(opts = {}) { this.#params.bottom_sheet = opts; return this }
     #addNative(name, params) { this.#mode = 'native'; this.#buttons.push({ name, buttonParamsJson: JSON.stringify(params) }); return this }
     reply(text, id) { return this.#addNative('quick_reply', { display_text: text, id }) }
@@ -541,7 +552,8 @@ export class Album extends BaseBuilder {
     setDelay(ms) { this.#delay = ms; return this }
 
     async send(jid, opts = {}) {
-        const items = this.data.albumMessage ? (Array.isArray(this.data.albumMessage) ? this.data.albumMessage : [this.data.albumMessage]) : this.#items
+        const rawItems = this.data.albumMessage ?? this.data.stickers ?? this.data.items
+        const items = rawItems ? (Array.isArray(rawItems) ? rawItems : [rawItems]) : this.#items
         if (items.length < 2) throw new Error('Album requires at least 2 items')
         const userJid = this.client.user?.id
         const album = await generateWAMessageFromContent(jid, {
