@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/nazuna-banner.svg" alt="Nazuna" width="720">
+<img src="assets/nazuna-topo.svg" alt="Nazuna" width="640">
 
 # 🔮 @pandora/baileys
 
