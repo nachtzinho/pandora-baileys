@@ -598,5 +598,3 @@ WAProto/         → protocolo do WhatsApp
 ## Licença
 
 MIT — veja [LICENSE](LICENSE).
-
-Feita para a **Pandora**, o bot do nacht. 🔮
