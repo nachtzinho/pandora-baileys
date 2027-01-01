@@ -155,6 +155,11 @@ export class WaCallManager extends EventEmitter {
         const session = this.getSessionOrThrow(callId);
         await session.swapVideoSource(videoPath);
     }
+    mediaControls(callId) { return this.calls.get(callId)?.mediaControls?.() ?? null; }
+    seekMedia(callId, sec) { return this.getSessionOrThrow(callId).seekMedia(sec); }
+    setVideoQuality(callId, tier) { return this.getSessionOrThrow(callId).setVideoQuality(tier); }
+    setVideoBitrate(callId, kbps) { return this.getSessionOrThrow(callId).setVideoBitrate(kbps); }
+    reconnectMedia(callId) { return this.getSessionOrThrow(callId).reconnectMedia(); }
     setExternalAudioMode(callId, enabled) {
         const session = this.getSessionOrThrow(callId);
         session.setExternalAudioMode(enabled);

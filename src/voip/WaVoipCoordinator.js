@@ -63,6 +63,11 @@ export class WaVoipCoordinator {
     sendReaction(callId, reaction) {
         return this.manager.sendReaction(callId, reaction);
     }
+    mediaControls(callId) { return this.manager.mediaControls(callId); }
+    seekMedia(callId, sec) { return this.manager.seekMedia(callId, sec); }
+    setVideoQuality(callId, tier) { return this.manager.setVideoQuality(callId, tier); }
+    setVideoBitrate(callId, kbps) { return this.manager.setVideoBitrate(callId, kbps); }
+    reconnectMedia(callId) { return this.manager.reconnectMedia(callId); }
     setExternalAudioMode(callId, enabled) {
         this.manager.setExternalAudioMode(callId, enabled);
     }

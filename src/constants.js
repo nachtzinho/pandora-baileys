@@ -141,6 +141,7 @@ for (const [name, code] of [
 	['restartRequired', 515],
 	['multideviceMismatch', 411],
 	['forbidden', 403],
+	['clientOutdated', 405],
 	['unavailableService', 503]
 ]) {
 	DisconnectReason[(DisconnectReason[name] = code)] = name

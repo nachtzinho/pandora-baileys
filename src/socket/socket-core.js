@@ -542,6 +542,7 @@ export const makeSocket = config => {
 
 		if (diff > keepAliveIntervalMs * 2 + 5000) {
 			logger.warn({ diff, keepAliveIntervalMs }, 'connection silent for too long')
+			ev.emit('connection.watchdog', { type: 'silent', silentMs: diff, keepAliveIntervalMs })
 			void end(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }))
 			return
 		}
@@ -569,6 +570,7 @@ export const makeSocket = config => {
 				logger.warn({ trace: err.stack, consecutivePingFailures, maxFailures: MAX_PING_FAILURES }, 'keep alive ping failed')
 				if (consecutivePingFailures >= MAX_PING_FAILURES) {
 					logger.warn('max ping failures reached, closing connection')
+					ev.emit('connection.watchdog', { type: 'ping-failures', consecutivePingFailures })
 					void end(new Boom('Connection was lost (ping failures)', { statusCode: DisconnectReason.connectionLost, data: { cause: err } }))
 				}
 			})
@@ -803,7 +805,10 @@ export const makeSocket = config => {
 
 	ws.on('CB:failure', node => {
 		const reason = +(node.attrs.reason || 500)
-		void end(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }))
+		// 405: servidor recusou a versao/cliente. Nao adianta reconectar em
+		// loop rapido; quem chama deve aplicar backoff longo (anti-405).
+		const hint = reason === 405 ? ' (405: cliente/versao recusado, use backoff longo)' : ''
+		void end(new Boom(`Connection Failure${hint}`, { statusCode: reason, data: { ...node.attrs, retryAfterMs: reason === 405 ? 300000 : undefined } }))
 	})
 	ws.on('CB:ib,,downgrade_webclient', () => {
 		void end(new Boom('Multi-device beta not joined', { statusCode: DisconnectReason.multideviceMismatch }))
@@ -904,7 +909,9 @@ export const makeSocket = config => {
 		get connectionHealth() {
 			return {
 				lastMessageReceived: lastDateRecv,
-				consecutivePingFailures
+				silentMs: lastDateRecv ? Date.now() - lastDateRecv.getTime() : null,
+				consecutivePingFailures,
+				closed
 			}
 		},
 		generateMessageTag,

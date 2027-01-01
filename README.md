@@ -8,7 +8,7 @@
 
 Sem navegador, sem Puppeteer e sem dependências externas.
 
-[![versão](https://img.shields.io/badge/vers%C3%A3o-1.3.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
+[![versão](https://img.shields.io/badge/vers%C3%A3o-1.4.0-8b5cf6?style=flat-square)](https://github.com/nachtzinho/pandora-baileys)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dependências](https://img.shields.io/badge/depend%C3%AAncias-0-brightgreen?style=flat-square)](#o-que-tem-dentro)
 [![licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue?style=flat-square)](LICENSE)
@@ -41,6 +41,7 @@ Ela foi pensada para quem faz bot:
 - 💾 **Sessão do seu jeito** — pasta de arquivos, arquivo único, SQLite, MongoDB ou Keyv.
 - ⚡ **460 exports** — protocolo completo (`WAProto`), builders, utilidades de mídia, LID ↔ número, view-once e muito mais.
 - 🛡️ **Endurecida contra abuso** — download de mídia só de host `*.whatsapp.net` via https com MAC conferido e redirect limitado, link preview com bloqueio SSRF (IP privado/loopback, revalidado a cada redirect), reenvio por retry só para quem era destinatário, teto ao descompactar histórico/nós binários, segredos redigidos dos logs e ffmpeg restrito a arquivo/pipe local.
+- 🎁 **Novidades 1.4.0** — Live Photo (foto em movimento), `mentionAdmins: true`, figurinha avatar (`isAvatar: true`), controles de mídia na call (seek, posição, qualidade e bitrate do vídeo, reconectar mídia), watchdog de conexão zumbi com evento `connection.watchdog`, anti-405 com dica de backoff longo e evento `messages.decrypt-failed` sem expor conteúdo.
 - 🎁 **Novidades 1.3.0** — pedir localização (`requestLocation`), oferta híbrida com countdown + copiar código, votar em enquete e responder evento em chat comum, manter mensagem no chat (keep), pack de figurinhas real até 60, detectar grupo suspenso, atribuir chat a agente, fixar chat, produtos sem timeout, álbum em grupo, placeholder de chat restrito, pairing retomável com nome customizado, upload HD dual, enquete em canal e download progressivo de vídeo.
 - 🔕 **Nada automático escondido** — sem banner, sem seguir canal sozinha, sem reagir sozinha, sem enviar sua mídia para servidor de terceiro e sem chamada externa automática. A biblioteca só fala com o WhatsApp quando o seu código manda.
 
@@ -51,14 +52,14 @@ Ela foi pensada para quem faz bot:
 | Área | O que dá para fazer |
 |---|---|
 | **Conexão** | QR code no terminal, código de pareamento, reconexão por motivo, presença online/digitando/gravando |
-| **Mensagens** | Texto, imagem, vídeo, áudio, áudio de voz (PTT), documento, figurinha, localização, contato, reação, enquete, citar, editar, apagar, encaminhar, menções |
+| **Mensagens** | Texto, imagem, vídeo, Live Photo, áudio, áudio de voz (PTT), documento, figurinha, localização, contato, reação, enquete, citar, editar, apagar, encaminhar, menções (inclusive `mentionAll` e `mentionAdmins`) |
 | **Interativos** | Botões (resposta, link, ligação, copiar, catálogo, flow…), lista de opções, carrossel, álbum, produto, pedido, pagamento, evento |
-| **Figurinhas** | Figurinha com áudio em 1 mensagem, pack de figurinhas, reação com figurinha, nome do pack e autor (EXIF) |
+| **Figurinhas** | Figurinha com áudio em 1 mensagem, pack de figurinhas, reação com figurinha, figurinha avatar (`isAvatar`), nome do pack e autor (EXIF) |
 | **Grupos** | Criar, ver participantes, adicionar/remover/promover/rebaixar, link de convite, aprovar entrada, nome, descrição, foto, só admins falam, mensagens temporárias, sair |
 | **Comunidades** | Criar, vincular e desvincular grupos, participantes, convites, configurações |
 | **Canais** | Criar, seguir e deixar de seguir (sempre manual), ver informações, inscritos, reagir em postagem, buscar mensagens, estatísticas, diretório |
 | **Status** | Postar, apagar, reagir, marcar visto, mencionar, status de grupo e apagar status de grupo |
-| **Chamadas (VoIP)** | Ligar, chamada de grupo, tocar áudio/vídeo na call, fila de músicas, aceitar, recusar, encerrar, mudo, mão levantada, reação, gravação |
+| **Chamadas (VoIP)** | Ligar, chamada de grupo, tocar áudio/vídeo na call, fila de músicas, seek, posição, qualidade/bitrate do vídeo, reconectar mídia, aceitar, recusar, encerrar, mudo, mão levantada, reação, gravação |
 | **Perfil e privacidade** | Nome, recado, foto, bloquear/desbloquear, lista de bloqueados, configurações de privacidade, etiquetas (labels) |
 | **Comandos** | Motor de comandos embutido: prefixo, aliases, cooldown, permissões, menu automático |
 | **Utilidades** | Baixar mídia recebida, miniatura, onda do áudio, view-once, LID ↔ número, verificar se número tem WhatsApp, protocolo `WAProto` completo |
@@ -229,6 +230,17 @@ await sock.sendMessage(jid, { audio: fs.readFileSync('voz.ogg'), mimetype: 'audi
 await sock.sendMessage(jid, { sticker: fs.readFileSync('figu.webp') })
 await sock.sendMessage(jid, { location: { degreesLatitude: -22.9068, degreesLongitude: -43.1729, name: 'Rio de Janeiro' } })
 await sock.sendMessage(jid, { react: { text: '💜', key: msg.key } })
+
+// Live Photo (foto em movimento): imagem + vídeo curto associados
+await sock.sendMessage(jid, {
+    livePhoto: { image: fs.readFileSync('foto.jpg'), video: fs.readFileSync('movimento.mp4'), caption: 'Segura pra ver mexer' },
+})
+
+// Figurinha avatar
+await sock.sendMessage(jid, { sticker: fs.readFileSync('avatar.webp'), isAvatar: true })
+
+// Marcar todos os admins do grupo (mentionAll: true marca todo mundo)
+await sock.sendMessage(grupo, { text: 'Admins, olhem isso', mentionAdmins: true })
 
 // Enquete
 await sock.sendMessage(jid, { poll: { name: 'Qual o melhor?', values: ['Pandora', 'Outros'], selectableOptionsCount: 1 } })

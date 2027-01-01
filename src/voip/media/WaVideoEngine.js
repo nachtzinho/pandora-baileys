@@ -74,6 +74,8 @@ export class WaVideoEngine {
     congestionLevel = 0;
     emittedSeconds = 0;
     seekOffsetSec = 0;
+    manualTier = null;
+    bitrateCapKbps = null;
 
     sourceKind = null;
     constructor(config = {}) {
@@ -123,7 +125,8 @@ export class WaVideoEngine {
             { scale: 0.75, fps: Math.min(this.frameRate, 20), kbpsCap: 500 },
             { scale: 0.5, fps: Math.min(this.frameRate, 20), kbpsCap: 350 }
         ];
-        return tiers[Math.min(this.tier, tiers.length - 1)];
+        const idx = this.manualTier != null ? this.manualTier : this.tier;
+        return tiers[Math.max(0, Math.min(idx, tiers.length - 1))];
     }
     get currentFps() { return this.tierParams().fps; }
     reportCongestion(level) { this.congestionLevel = Math.max(this.congestionLevel, level || 0); }
@@ -156,19 +159,66 @@ export class WaVideoEngine {
             }
         } else this.cleanSince = 0;
     }
-    restartEncoder() {
-        if (!this.sourceKind) return;
-        this.seekOffsetSec = this.emittedSeconds;
+    getPositionSec() {
+        return this.seekOffsetSec + this.emittedSeconds;
+    }
+    // Reinicia o encoder no ponto atual (ou no seek pedido), preservando
+    // tier/qualidade. Antes o restart zerava tier e posicao.
+    restartEncoder(atSec) {
+        if (!this.sourceKind) return false;
+        this.seekOffsetSec = atSec != null ? Math.max(0, Number(atSec) || 0) : this.getPositionSec();
+        this.emittedSeconds = 0;
         const proc = this.proc;
         this.proc = null;
         this._deliberateStop = true;
         if (this.paceTimer) { clearTimeout(this.paceTimer); this.paceTimer = null; }
         if (this.adaptTimer) { clearInterval(this.adaptTimer); this.adaptTimer = null; }
-        this.tier = 0; this.emittedSeconds = 0; this.seekOffsetSec = 0; this.cleanSince = 0; this.lastDroppedSeen = 0;
+        this.cleanSince = 0; this.lastDroppedSeen = 0;
         this.auQueue = [];
         this.pending = new Uint8Array(0);
         try { proc?.kill('SIGKILL'); } catch {}
         this.start();
+        return true;
+    }
+    seekTo(sec) {
+        if (!this.sourceKind || this.sourceKind === 'blank') return null;
+        const target = Math.max(0, Number(sec) || 0);
+        return this.restartEncoder(target) ? target : null;
+    }
+    setQuality(tier) {
+        if (tier == null || tier === 'auto') { this.manualTier = null; }
+        else {
+            const t = Math.round(Number(tier));
+            if (!Number.isFinite(t) || t < 0 || t > 3) return undefined;
+            this.manualTier = t;
+        }
+        if (this.running) this.restartEncoder();
+        return this.manualTier;
+    }
+    setBitrateKbps(kbps) {
+        if (kbps == null || kbps === 'auto') { this.bitrateCapKbps = null; }
+        else {
+            const k = Math.round(Number(kbps));
+            if (!Number.isFinite(k) || k < 100 || k > 2000) return undefined;
+            this.bitrateCapKbps = k;
+        }
+        if (this.running) this.restartEncoder();
+        return this.bitrateCapKbps;
+    }
+    reconnectMedia() {
+        return this.restartEncoder();
+    }
+    mediaState() {
+        return {
+            positionSec: this.getPositionSec(),
+            tier: this.manualTier != null ? this.manualTier : this.tier,
+            manualTier: this.manualTier,
+            bitrateKbps: this.currentBitrateKbps,
+            bitrateCapKbps: this.bitrateCapKbps,
+            fps: this.currentFps,
+            running: this.running,
+            dropped: this.auDropped
+        };
     }
     start() {
         if (!this.sourceKind || this.proc)
@@ -180,7 +230,8 @@ export class WaVideoEngine {
         const outH = alignEven(this.height * tp.scale);
         const scaleFilter = `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}:round=near`;
         const keyframeIntervalFrames = Math.max(1, Math.round(fps * 2));
-        const targetBitrateKbps = Math.max(200, Math.min(tp.kbpsCap, Math.round((outW * outH * fps) / 1000 * 0.11)));
+        const cap = this.bitrateCapKbps != null ? Math.min(tp.kbpsCap, this.bitrateCapKbps) : tp.kbpsCap;
+        const targetBitrateKbps = Math.max(200, Math.min(cap, Math.round((outW * outH * fps) / 1000 * 0.11)));
         const bufsizeKbps = Math.max(100, Math.round(targetBitrateKbps * 0.5));
         const level = pickH264Level(outW, outH, fps);
         const seekArgs = this.seekOffsetSec > 1 ? ['-ss', this.seekOffsetSec.toFixed(2)] : [];

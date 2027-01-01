@@ -1021,6 +1021,12 @@ export const generateForwardMessageContent = (message, forceForward) => {
 export const hasNonNullishProperty = (message, key) => message != null && typeof message === 'object' && key in message && message[key] != null
 export const hasOptionalProperty = (obj, key) => obj != null && typeof obj === 'object' && key in obj && obj[key] != null
 export const hasValidAlbumMedia = message => !!(message.imageMessage || message.videoMessage)
+// Live Photo (foto em movimento): imagem pai + video filho associados.
+// A imagem e gerada aqui; o video filho e gerado/enviado no sendMessage.
+export const normalizeLivePhotoMedia = media => (typeof media === 'string' ? { url: media } : media)
+export const assertLivePhoto = livePhoto => {
+	if (!livePhoto?.image || !livePhoto?.video) throw new Boom('livePhoto precisa de image e video', { statusCode: 400 })
+}
 export const hasValidInteractiveHeader = message =>
 	!!(message.imageMessage || message.videoMessage || message.documentMessage || message.productMessage || message.locationMessage)
 export const hasValidCarouselHeader = message => !!(message.imageMessage || message.videoMessage || message.productMessage)
@@ -1327,6 +1333,18 @@ export const generateWAMessageContent = async (message, options) => {
 			message: message.orderText
 		}
 		delete m.orderMessage.orderText
+	} else if (hasNonNullishProperty(message, 'livePhoto')) {
+		const livePhoto = message.livePhoto
+		assertLivePhoto(livePhoto)
+		const { imageMessage } = await prepareWAMessageMedia(
+			{ image: normalizeLivePhotoMedia(livePhoto.image), caption: livePhoto.caption ?? message.caption },
+			options
+		)
+		imageMessage.contextInfo = {
+			...(livePhoto.contextInfo || {}),
+			pairedMediaType: proto.ContextInfo.PairedMediaType.MOTION_PHOTO_PARENT
+		}
+		m = { imageMessage }
 	} else if (hasNonNullishProperty(message, 'album')) {
 		if (!Array.isArray(message.album)) throw new Boom('Invalid album type. Expected an array.', { statusCode: 400 })
 		let videoCount = 0
@@ -1352,6 +1370,12 @@ export const generateWAMessageContent = async (message, options) => {
 		}
 	} else {
 		m = await prepareWAMessageMedia(message, options)
+	}
+
+	// Figurinha avatar: flag do proto (isAvatar) no stickerMessage.
+	if ('isAvatar' in message && message.isAvatar != null) {
+		if (!m.stickerMessage) throw new Boom('isAvatar so funciona com sticker', { statusCode: 400 })
+		m.stickerMessage.isAvatar = !!message.isAvatar
 	}
 
 	// HD dual upload: standard media as the main message, HD copy attached as

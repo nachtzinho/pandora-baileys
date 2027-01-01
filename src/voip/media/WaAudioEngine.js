@@ -172,6 +172,19 @@ export class WaAudioEngine {
             resumeMs: Math.round(EXT_FEED_RESUME_FRACTION * 1000)
         };
     }
+    getPositionSec() {
+        return this.sampleRate ? this.audioPosition / this.sampleRate : 0;
+    }
+    getDurationSec() {
+        return this.audioBuffer && this.sampleRate ? this.audioBuffer.length / this.sampleRate : 0;
+    }
+    seekTo(sec) {
+        if (!this.audioBuffer || this.externalMode) return null;
+        const target = Math.max(0, Math.min(Number(sec) || 0, this.getDurationSec()));
+        this.audioPosition = Math.floor(target * this.sampleRate);
+        this.audioFinished = false;
+        return this.getPositionSec();
+    }
     isAudioFinished() {
         return this.audioFinished;
     }

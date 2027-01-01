@@ -1398,6 +1398,14 @@ export const makeMessagesRecvSocket = (config) => {
                 }
 
                 if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer') {
+                    // Falha de decrypt vira evento proprio (sem conteudo): quem
+                    // chama pode logar/avisar sem processar mensagem quebrada.
+                    // O retry/placeholder abaixo continua igual.
+                    ev.emit('messages.decrypt-failed', {
+                        key: msg.key,
+                        reason: msg.messageStubParameters?.[0] || 'ciphertext',
+                        category: msg.category
+                    });
                     if (rawMsgId && rawRemoteJid) {
                         messageDeduplicator.forget(rawMsgId, rawRemoteJid, rawParticipant);
                     }

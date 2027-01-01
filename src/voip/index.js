@@ -340,6 +340,58 @@ class VoipCall extends EventEmitter {
         this.emit('video_started', { source: item.source, fromImage: !!item.fromImage });
         return item;
     }
+    mediaControls() {
+        const callId = this.#activeCall?.callId;
+        return callId ? this.#coordinator.mediaControls(callId) : null;
+    }
+    get positionSec() {
+        const c = this.mediaControls();
+        return c ? Math.max(c.audio.positionSec || 0, c.video.positionSec || 0) : 0;
+    }
+    seek(sec) {
+        const callId = this.#activeCall?.callId;
+        if (!callId || this.#ended) throw new Error('seek: nenhuma call ativa.');
+        const result = this.#coordinator.seekMedia(callId, sec);
+        if (!result) throw new Error('seek: midia atual nao aceita seek.');
+        // Timer do item acompanha o seek pra nao avancar na hora errada.
+        const current = this.#currentItem;
+        if (current?.durationMs && this._itemTimer) {
+            clearTimeout(this._itemTimer);
+            const remaining = Math.max(1000, current.durationMs - result.positionSec * 1000);
+            this.#itemEndsAt = Date.now() + remaining;
+            this._itemTimer = setTimeout(() => {
+                this._advance().catch((err) => this.emit('error', err));
+            }, remaining);
+        }
+        this.touch();
+        this.emit('seek', result);
+        return result;
+    }
+    setVideoQuality(tier) {
+        const callId = this.#activeCall?.callId;
+        if (!callId || this.#ended) throw new Error('setVideoQuality: nenhuma call ativa.');
+        const result = this.#coordinator.setVideoQuality(callId, tier);
+        if (!result) throw new Error('setVideoQuality: tier invalido (0-3 ou auto).');
+        this.emit('video_quality', result);
+        return result;
+    }
+    setVideoBitrate(kbps) {
+        const callId = this.#activeCall?.callId;
+        if (!callId || this.#ended) throw new Error('setVideoBitrate: nenhuma call ativa.');
+        const result = this.#coordinator.setVideoBitrate(callId, kbps);
+        if (!result) throw new Error('setVideoBitrate: bitrate invalido (100-2000 ou auto).');
+        this.emit('video_bitrate', result);
+        return result;
+    }
+    reconnectMedia() {
+        const callId = this.#activeCall?.callId;
+        if (!callId || this.#ended) throw new Error('reconnectMedia: nenhuma call ativa.');
+        const result = this.#coordinator.reconnectMedia(callId);
+        if (!result) throw new Error('reconnectMedia: sem video ativo pra reconectar.');
+        this.touch();
+        this.emit('media_reconnected', result);
+        return result;
+    }
     async stopVideo() {
         const callId = this.#activeCall?.callId;
         if (!callId) return false;

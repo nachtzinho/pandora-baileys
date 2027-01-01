@@ -313,6 +313,34 @@ export class WaCallMediaSession {
         this.resetEncodeState();
         this.logger.media('audio loaded for call', { callId: this.info.callId });
     }
+    mediaControls() {
+        return {
+            audio: {
+                positionSec: this.audioEngine.getPositionSec(),
+                durationSec: this.audioEngine.getDurationSec()
+            },
+            video: this.videoEngine.mediaState()
+        };
+    }
+    seekMedia(sec) {
+        const video = this.videoEngine.hasSource() && this.videoEngine.sourceKind !== 'blank'
+            ? this.videoEngine.seekTo(sec) : null;
+        const audio = this.audioEngine.seekTo(sec);
+        if (video == null && audio == null) return null;
+        return { positionSec: video ?? audio, ...this.mediaControls() };
+    }
+    setVideoQuality(tier) {
+        const applied = this.videoEngine.setQuality(tier);
+        return applied === undefined ? null : { manualTier: applied, ...this.mediaControls() };
+    }
+    setVideoBitrate(kbps) {
+        const applied = this.videoEngine.setBitrateKbps(kbps);
+        return applied === undefined ? null : { bitrateCapKbps: applied, ...this.mediaControls() };
+    }
+    reconnectMedia() {
+        const ok = this.videoEngine.reconnectMedia();
+        return ok ? this.mediaControls() : null;
+    }
     setExternalAudioMode(enabled) {
         this.audioEngine.setExternalMode(enabled);
         if (enabled) {

@@ -23,10 +23,12 @@ import {
 } from '../utils/wa-protocol-core.js'
 import {
 	aggregateMessageKeysNotFromMe,
+	assertLivePhoto,
 	assertMediaContent,
 	generateWAMessage,
 	generateWAMessageFromContent,
 	hasValidAlbumMedia,
+	normalizeLivePhotoMedia,
 	normalizeMessageContent,
 	shouldIncludeBizBinaryNode
 } from '../utils/message-compose.js'
@@ -1482,6 +1484,25 @@ export const makeMessagesSocket = (config) => {
                 await groupToggleEphemeral(jid, value);
             }
             else {
+                if (content.mentionAdmins) {
+                    if (!isJidGroup(jid)) {
+                        throw new Boom('mentionAdmins so funciona em grupo (@g.us)', { statusCode: 400 });
+                    }
+                    const metadata = (cachedGroupMetadata ? await cachedGroupMetadata(jid) : null) || await groupMetadata(jid);
+                    const adminIds = (metadata?.participants || []).filter(p => p.admin).map(p => p.id);
+                    content.mentions = [...new Set([...(content.mentions || []), ...adminIds])];
+                    delete content.mentionAdmins;
+                }
+                const isLivePhoto = 'livePhoto' in content && !!content.livePhoto;
+                if (isLivePhoto) {
+                    assertLivePhoto(content.livePhoto);
+                    if (isJidNewsletter(jid) || jid === 'status@broadcast' || content.groupStatus === true || options.scheduledTimestamp !== undefined || options.statusJidList?.length) {
+                        throw new Boom('livePhoto nao vai p/ canal, status, status de grupo ou agendada', { statusCode: 400 });
+                    }
+                    if (content.viewOnce || content.viewOnceV2 || content.edit || content.album || content.messageAssociation) {
+                        throw new Boom('livePhoto nao combina com viewOnce, edit, album ou associacao manual', { statusCode: 400 });
+                    }
+                }
                 const fullMsg = await generateWAMessage(jid, content, {
                     logger,
                     userJid,
@@ -1591,6 +1612,41 @@ export const makeMessagesSocket = (config) => {
                         throw new Boom('status de midia sem upload: mensagem gerada sem url/directPath (upload falhou), nao postado', { statusCode: 500 });
                     }
                 }
+                // Live Photo: gera (e sobe) o video filho ANTES de relayar a
+                // imagem pai, p/ nunca mandar a foto sozinha se o upload falhar.
+                let livePhotoChild;
+                if (isLivePhoto) {
+                    livePhotoChild = await generateWAMessage(jid, {
+                        video: normalizeLivePhotoMedia(content.livePhoto.video),
+                        contextInfo: content.contextInfo,
+                        mentions: content.mentions
+                    }, {
+                        logger,
+                        userJid,
+                        upload: waUploadToServer,
+                        mediaCache: config.mediaCache,
+                        options: config.options,
+                        ...options,
+                        messageId: generateMessageIDV2(userJid)
+                    });
+                    const childInner = normalizeMessageContent(livePhotoChild.message) || {};
+                    if (!childInner.videoMessage) {
+                        throw new Boom('livePhoto: video filho nao gerado', { statusCode: 500 });
+                    }
+                    childInner.videoMessage.contextInfo = {
+                        ...(childInner.videoMessage.contextInfo || {}),
+                        ...(content.livePhoto.contextInfo || {}),
+                        pairedMediaType: proto.ContextInfo.PairedMediaType.MOTION_PHOTO_CHILD
+                    };
+                    if (content.livePhoto.motionPhotoPresentationOffsetMs !== undefined) {
+                        childInner.videoMessage.motionPhotoPresentationOffsetMs = content.livePhoto.motionPhotoPresentationOffsetMs;
+                    }
+                    livePhotoChild.message.messageContextInfo ||= {};
+                    livePhotoChild.message.messageContextInfo.messageAssociation = {
+                        parentMessageKey: fullMsg.key,
+                        associationType: AssociationType.MOTION_PHOTO
+                    };
+                }
                 await relayMessage(jid, fullMsg.message, {
                     messageId: fullMsg.key.id,
                     useCachedGroupMetadata: options.useCachedGroupMetadata,
@@ -1600,6 +1656,20 @@ export const makeMessagesSocket = (config) => {
                     additionalAttributes,
                     additionalNodes
                 });
+                if (livePhotoChild) {
+                    await relayMessage(jid, livePhotoChild.message, {
+                        messageId: livePhotoChild.key.id,
+                        useCachedGroupMetadata: options.useCachedGroupMetadata,
+                        ackTimeoutMs: options.ackTimeoutMs,
+                        additionalAttributes,
+                        additionalNodes
+                    });
+                    if (config.emitOwnEvents) {
+                        process.nextTick(async () => {
+                            await messageMutex.mutex(() => upsertMessage(livePhotoChild, 'append'));
+                        });
+                    }
+                }
 
                 if (messageRetryManager && (isDeleteMsg || isEditMsg)) {
                     const targetKey = isDeleteMsg ? content.delete : content.edit;
